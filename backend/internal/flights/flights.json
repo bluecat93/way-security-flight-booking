@@ -1,0 +1,32 @@
+[
+  {
+    "id": "FB101",
+    "from": "TLV",
+    "to": "LHR",
+    "departureTime": "2027-02-15T08:30:00Z",
+    "aircraft": "Airbus A320",
+    "rows": 10,
+    "seatLetters": ["A", "B", "C", "D", "E", "F"],
+    "aisleAfter": ["C"]
+  },
+  {
+    "id": "FB202",
+    "from": "TLV",
+    "to": "JFK",
+    "departureTime": "2027-02-18T22:15:00Z",
+    "aircraft": "Boeing 737-800",
+    "rows": 10,
+    "seatLetters": ["A", "B", "C", "D", "E", "F"],
+    "aisleAfter": ["C"]
+  },
+  {
+    "id": "FB303",
+    "from": "TLV",
+    "to": "CDG",
+    "departureTime": "2027-02-21T13:45:00Z",
+    "aircraft": "Airbus A321",
+    "rows": 10,
+    "seatLetters": ["A", "B", "C", "D", "E", "F"],
+    "aisleAfter": ["C"]
+  }
+]

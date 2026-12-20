@@ -1,0 +1,219 @@
+# Flight Booking System (Go + Temporal + React)
+
+Home assignment for **Way Security**. A user picks a flight, chooses seats, and pays with a 5-digit
+code. Seats are held for 15 minutes (the timer restarts on every seat change) and released
+automatically if the user doesn't pay. Payment is checked within 10 seconds, fails 15% of the time
+at random, and is tried 3 times before the order fails with a clear message. The page shows a live
+countdown and the order status.
+
+Everything that happens to an order is driven by **one Temporal workflow per order**. Seat
+inventory is a **second kind of workflow, one per flight**, so two people can never get the same seat.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph W["Worker (Go)"]
+        OW["OrderWorkflow<br/>one per order"]
+        FW["FlightWorkflow<br/>one per flight<br/>(seat inventory)"]
+        ACT["Activities<br/>HoldSeats · ProcessPayment<br/>· SendConfirmation"]
+    end
+    UI["Web app<br/>React + Vite<br/>:5173"] -- "REST (polling)" --> API["REST server<br/>Go net/http<br/>:8080"]
+    API -- "start / query / update" --> T[("Temporal server<br/>dev server :7233<br/>UI :8233")]
+    T <-- "tasks" --> W
+    OW -- "HoldSeats activity → Update" --> FW
+    OW -- "release / book (Signal)" --> FW
+```
+
+- **OrderWorkflow** (`order-<uuid>`) owns one order from start to end: seats, the hold timer,
+  payment attempts and the result. Status: `CREATED → SEATS_HELD → PAYMENT_PENDING → CONFIRMED`,
+  or it ends as `EXPIRED` / `PAYMENT_FAILED`.
+- **FlightWorkflow** (`flight-FB101`, …) owns that flight's 60 seats. Temporal runs one handler
+  at a time per workflow, so seat changes on a flight never overlap: no locks, no database.
+- The **REST server** has no state of its own. It starts workflows, reads them with Queries and
+  changes them with Updates.
+- The **web app** polls the order every second and the seat map every 2 seconds. The countdown
+  runs locally from the order's `holdExpiresAt`, corrected by the server's clock.
+
+```
+backend/
+  cmd/worker, cmd/server     the two Go programs
+  internal/workflows         OrderWorkflow, FlightWorkflow (+ tests)
+  internal/activities        HoldSeats, ProcessPayment, SendConfirmation (+ tests)
+  internal/api               REST handlers, error mapping (+ tests)
+  internal/shared            names, types, config shared by everything
+  internal/flights           the 3 flights (flights.json, embedded)
+  integration                end-to-end API tests against the running stack
+frontend/src                 pages, components, hooks, API client (+ tests in src/test)
+scripts                      smoke-test.ps1, durability-test.ps1
+```
+
+## Prerequisites
+
+```powershell
+winget install GoLang.Go
+```
+```powershell
+winget install Temporal.TemporalCLI
+```
+```powershell
+winget install OpenJS.NodeJS.LTS
+```
+
+Then open a new terminal so the new commands are on the PATH, and install the frontend packages once:
+
+```powershell
+cd frontend; npm install
+```
+
+## How to run
+
+Four terminals, from the repository root:
+
+| # | Terminal | Command |
+|---|---|---|
+| 1 | Temporal server | `temporal server start-dev` |
+| 2 | Worker | `cd backend; go run ./cmd/worker` |
+| 3 | REST server | `cd backend; go run ./cmd/server` |
+| 4 | Web app | `cd frontend; npm run dev` |
+
+| What | URL |
+|---|---|
+| Web app | http://localhost:5173 |
+| REST API | http://localhost:8080/api |
+| Temporal UI (see every workflow and its history) | http://localhost:8233 |
+
+The dev server keeps everything in memory: restarting it resets all orders and seats.
+
+### Settings (environment variables)
+
+| Variable | Default | Used by | Meaning |
+|---|---|---|---|
+| `HOLD_DURATION` | `15m` | server | Seat hold time, e.g. `30s` or `2m` for demos |
+| `PAYMENT_FAILURE_RATE` | `0.15` | worker | Chance a payment attempt is declined |
+| `PAYMENT_MIN_DELAY` / `PAYMENT_MAX_DELAY` | `500ms` / `3s` | worker | Simulated payment processing time |
+| `TEMPORAL_ADDRESS` | `localhost:7233` | both | Temporal server |
+| `API_PORT` | `8080` | server | REST port |
+
+```powershell
+$env:HOLD_DURATION='2m'; go run ./cmd/server
+```
+
+### Test payment codes
+
+| Code | Behaviour |
+|---|---|
+| `11111` | Always succeeds |
+| `00000` | Always declined → 3 attempts → payment failed |
+| `99999` | Never answers → each attempt times out at 10 s → fails after ~32 s |
+| any other 5 digits | Real simulation: 15% declined, random delay |
+
+## How to test
+
+| What | Command | Needs the stack running? |
+|---|---|---|
+| Go unit tests (61) | `cd backend; go test ./...` | No |
+| Frontend tests (23) | `cd frontend; npm test` | No |
+| Frontend build + lint | `npm run build; npm run lint` | No |
+| API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, server with `HOLD_DURATION=20s` |
+| API smoke script (22 checks) | `pwsh scripts/smoke-test.ps1` | Yes, server with `HOLD_DURATION=30s` |
+| Durability (kill the worker mid-order) | `pwsh scripts/durability-test.ps1` | Yes, but **stop your own worker first**: the script runs its own |
+
+The workflow unit tests use Temporal's test environment, which skips time: a 15-minute hold is
+tested in milliseconds. Results of the last full run, including the manual browser checklist,
+are in [QA.md](QA.md).
+
+## Design decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | 3 hard-coded flights in `flights.json`, embedded in the binary | The task is about seats, not flight search. 3 flights show inventory is per flight |
+| D2 | One `FlightWorkflow` per flight owns its seats ("entity workflow") | Temporal handles one change at a time per workflow → no double booking without locks or a database. The spec leaves the inventory approach open |
+| D3 | One `OrderWorkflow` per order owns the whole order | Required by the spec |
+| D4 | Holding seats: Order → activity → **Update** on the flight. Releasing/booking: Order → **Signal** to the flight | Holding needs an answer ("ok" / "seat taken"). Release and book can't fail, so a one-way signal is enough. A workflow can't call another workflow's Update directly, so an activity does it |
+| D5 | The 15-minute timer starts when the order is created and restarts on every successful seat change | Also cleans up orders where no seats were ever picked |
+| D6 | The timer is paused once payment starts; seats can't change during payment | Payment takes at most ~32 s; expiring in the middle of a payment would be confusing |
+| D7 | "3 retries" = 3 attempts with the same code, written as a loop in the workflow (each activity call has `MaximumAttempts: 1`) | So the UI can show "attempt 2 of 3" live. A Temporal RetryPolicy with 3 attempts would also work but hides the progress |
+| D8 | A timed-out attempt counts as a failed attempt | The spec says the code is checked within 10 seconds |
+| D9 | A code that isn't exactly 5 digits is rejected at once and doesn't use an attempt | It's an input error, not a payment failure |
+| D10 | After expiry or final payment failure the seats are released and the order ends | Simple, clear end states; the user starts a new booking |
+| D11 | "Real-time" = the browser polls (order 1 s, seats 2 s) | Simplest thing that works; push is future work |
+| D12 | No database, no login, no real payment provider | Out of scope; Temporal holds all state |
+| D13 | Vite + React + TypeScript, hand-built seat map, plain CSS | Seat status comes from our backend; a seat-map library would fight that. Fewer dependencies to explain |
+| D14 | Go standard library `net/http` for REST | Go 1.22 routing is enough; nothing extra to learn or explain |
+| D15 | Test hooks: env vars and magic payment codes | Expiry, failure and timeout can be shown in seconds instead of minutes |
+
+Full reasoning: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 2.
+
+## Spec interpretations
+
+The spec leaves some points open. What I chose:
+
+- **When does the 15-minute timer start?** When the order is created, and again on every seat change.
+- **"Refreshable on seat change"**: a successful seat change restarts the full 15 minutes. A failed
+  change (seat taken) does not touch the timer or the seats already held.
+- **What happens to the timer during payment?** It pauses. Seats can't be changed while paying.
+- **"Retries"**: 3 attempts in total with the same code, 1 second apart.
+- **Does a timeout count as a failure?** Yes, each attempt has a 10-second limit.
+- **What happens after the last failure?** The order ends as `PAYMENT_FAILED` with the reason,
+  and the seats are released.
+- **Invalid code format**: rejected right away (HTTP 400) and doesn't use an attempt.
+- **Seat requests are all-or-nothing**: if any requested seat is taken, nothing changes, and the
+  error says which seats were taken.
+
+## Temporal concepts used
+
+| Concept | Where | What it does here |
+|---|---|---|
+| Workflow | `workflows/order_workflow.go`, `flight_workflow.go` | Durable code: state, timers and progress survive worker crashes and restarts |
+| Activity | `activities/` | The parts that talk to the outside world or may fail: holding seats, payment, confirmation |
+| Entity workflow | `FlightWorkflow` | A long-running workflow that *is* a flight's seat inventory |
+| Update (+ validator) | `set-seats`, `submit-payment` on the order; `hold-seats` on the flight | A change that returns an answer. The validator rejects bad requests before anything is recorded in history |
+| Query | `get-order`, `get-seats` | Read-only view of a workflow's state, used by the REST API |
+| Signal | `release-seats`, `book-seats` | One-way messages from an order to its flight (`workflow.SignalExternalWorkflow`) |
+| Durable timer | `workflow.AwaitWithTimeout` in `waitForPaymentOrExpiry` | The hold timer; restarted on seat change, stored in the Temporal server |
+| Activity timeout | `StartToCloseTimeout: 10s` on `ProcessPayment` | The 10-second payment limit |
+| Retry policy | `MaximumAttempts: 1` for payment (the loop does the retries), `3` for HoldSeats, `NonRetryableErrorTypes` for business errors | Retry real glitches, never retry "seat taken" or "declined" |
+| Workflow ID reuse | `USE_EXISTING` conflict policy in `api/startup.go` | The REST server can start the flight workflows on every launch without duplicates |
+| Time-skipping tests | `testsuite` in `*_workflow_test.go` | Tests a 15-minute hold in milliseconds |
+
+## Known limitations
+
+- Polling, not push: the UI can be up to 1 second behind (2 s for other people's seats).
+- Starting a booking on a **different** flight leaves an earlier unfinished order holding its seats
+  until its timer runs out (there's no "cancel order" button). Same flight → the app resumes the
+  existing order.
+- No user accounts: anyone with an order's link can see and act on that order.
+- `FlightWorkflow` runs forever and doesn't use ContinueAsNew. That's fine for a demo, but a real
+  flight with thousands of changes would need it to keep its history small.
+- If the worker is down, reading an order waits ~10 s and then returns a friendly error; the UI
+  recovers once the worker is back.
+- The Temporal dev server keeps state in memory; restarting it clears all bookings.
+
+## Future work (for a larger project)
+
+- Push updates (Server-Sent Events / WebSockets) instead of polling
+- A real payment provider with idempotency keys; payment as a child workflow
+- A database for searching orders and booking history; Temporal search attributes
+- Flight search, dates, prices, seat classes, real aircraft layouts
+- User accounts and login, booking history, cancellation and refunds, a "Cancel order" button
+- A per-seat expiry inside `FlightWorkflow` as a safety net; ContinueAsNew
+- Limits: max seats per order, rate limiting, protection against people holding many seats
+- Real confirmation emails and notifications
+- Docker Compose for one-command start-up, a CI pipeline, deployment
+- Metrics and tracing, Temporal Cloud
+- Load tests for seat contention
+
+## Demo script (~5 minutes)
+
+1. Show the architecture diagram above and the two workflows in the Temporal UI (http://localhost:8233).
+2. Start the server with `HOLD_DURATION=2m`. Book FB101 in two browser windows (one normal, one
+   private) and try the same seat → the second gets "just got taken by someone else".
+3. Change seats → the timer restarts. Open the order in the Temporal UI and show the history
+   (updates, activities, timer).
+4. Pay with `00000` → "Attempt 1 of 3 … 2 … 3", then a clear failure and released seats.
+   Start again and pay with a normal code → confirmation with a booking reference.
+5. Hold seats, kill the worker (Ctrl+C in its terminal), wait, start it again → the order carries on
+   (or expires on time if you waited past the hold). This is why Temporal: the state lives in
+   the Temporal server, not in the worker.
+6. Point at the design decisions and future work in this README.
