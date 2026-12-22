@@ -29,8 +29,9 @@ type orderState struct {
 	deadline     time.Time     // when the seat hold expires (while the timer runs)
 	holdDuration time.Duration // 15 minutes unless overridden for testing
 	paymentCode  string
-	busy         bool // a seat change (HoldSeats activity) is in progress
-	seatsChanged bool // set by set-seats; tells the main loop to restart the timer
+	pausedLeft   time.Duration // hold time left when payment started (timer paused)
+	busy         bool          // a seat change (HoldSeats activity) is in progress
+	seatsChanged bool          // set by set-seats; tells the main loop to restart the timer
 }
 
 // OrderWorkflow runs one booking from start to finish. It is the "workflow
@@ -40,8 +41,9 @@ type orderState struct {
 //     Every successful change restarts the 15-minute timer.
 //  2. If the timer runs out, the seats are released and the order EXPIRES.
 //  3. Payment (Update "submit-payment"): up to 3 attempts, each limited to
-//     10 seconds. Success → seats booked, CONFIRMED. 3 failures →
-//     seats released, PAYMENT_FAILED.
+//     10 seconds. Success → seats booked, CONFIRMED. 3 failures → back to
+//     SEATS_HELD: the seats stay held, the paused timer carries on, and
+//     the user can pay again (or the hold expires as in step 2).
 //
 // The user's browser follows progress through the Query "get-order".
 // See PROJECT_PLAN.md, Section 5.2.
@@ -54,21 +56,23 @@ func OrderWorkflow(ctx workflow.Context, input shared.OrderWorkflowInput) (share
 	}
 	logger.Info("Order started", "orderId", input.OrderID, "flightId", input.FlightID, "holdDuration", o.holdDuration)
 
-	// ---- Phase 1: seat selection, with a timer that resets on every change.
-	if err := o.waitForPaymentOrExpiry(ctx); err != nil {
-		return o.snapshot(), err
-	}
+	for {
+		// ---- Phase 1: seat selection, with a timer that resets on every change.
+		if err := o.waitForPaymentOrExpiry(ctx); err != nil {
+			return o.snapshot(), err
+		}
+		if o.view.Status == shared.OrderExpired {
+			o.releaseSeats(ctx) // give the seats back to the flight
+			break
+		}
 
-	// ---- Phase 2: payment (only if the user submitted a code in time).
-	if o.view.Status == shared.OrderPaymentPending {
+		// ---- Phase 2: payment (the user submitted a code in time).
 		if o.pay(ctx) {
 			o.confirm(ctx)
-		} else {
-			o.releaseSeats(ctx)
+			break
 		}
-	} else {
-		// Expired: give the seats back to the flight.
-		o.releaseSeats(ctx)
+		// 3 failed attempts: the order goes back to SEATS_HELD with the
+		// timer running again (see pay), and we wait for the next try.
 	}
 
 	// Let any update that is still running finish before the workflow
@@ -208,7 +212,12 @@ func (o *orderState) validateSubmitPayment(_ workflow.Context, req shared.Submit
 func (o *orderState) handleSubmitPayment(ctx workflow.Context, req shared.SubmitPaymentRequest) (shared.OrderView, error) {
 	o.paymentCode = req.Code
 	o.view.Status = shared.OrderPaymentPending
-	o.view.HoldExpiresAt = nil // decision D6: the timer is paused during payment
+	o.view.Payment.Attempts = 0 // a new round of up to 3 attempts
+	o.view.Payment.LastError = ""
+	// Decision D6: the timer is paused during payment. Remember how much
+	// time was left, so it can carry on from there if the payment fails.
+	o.pausedLeft = max(0, o.deadline.Sub(workflow.Now(ctx)))
+	o.view.HoldExpiresAt = nil
 	o.touch(ctx)
 	return o.snapshot(), nil
 }
@@ -270,6 +279,9 @@ func (o *orderState) waitForPaymentOrExpiry(ctx workflow.Context) error {
 
 // pay runs up to 3 payment attempts and reports whether one succeeded.
 // Each attempt is one ProcessPayment activity limited to 10 seconds.
+// If all 3 fail, the order goes back to SEATS_HELD: the seats stay held and
+// the hold timer carries on with the time that was left, so the user can
+// try again with the same or another code.
 //
 // Why a loop here instead of Temporal's built-in retry policy (decision D7):
 // after each failed attempt we update the order's state, so the browser can
@@ -307,9 +319,11 @@ func (o *orderState) pay(ctx workflow.Context) bool {
 		}
 	}
 
-	o.view.Status = shared.OrderPaymentFailed
-	o.view.FailureReason = fmt.Sprintf("Payment failed after %d attempts (%s). Your seats have been released.",
-		shared.MaxPaymentAttempts, o.view.Payment.LastError)
+	logger.Info("Payment failed 3 times, seats still held", "orderId", o.view.OrderID)
+	o.view.Status = shared.OrderSeatsHeld
+	o.deadline = workflow.Now(ctx).Add(o.pausedLeft) // the timer carries on
+	expires := o.deadline
+	o.view.HoldExpiresAt = &expires
 	o.touch(ctx)
 	return false
 }

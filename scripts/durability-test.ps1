@@ -69,8 +69,8 @@ Stop-Process -Id $worker.Id -Force
 Write-Host "      worker killed during attempt 1; restarting in 5 s..."
 Start-Sleep 5
 $worker = Start-Worker
-$after = WaitStatus $o.orderId 'PAYMENT_FAILED' 60
-Check 'payment finished with 3 attempts' ($after.status -eq 'PAYMENT_FAILED' -and $after.payment.attempts -eq 3) "$($after.status) attempts=$($after.payment.attempts)"
+$after = WaitStatus $o.orderId 'SEATS_HELD' 60
+Check 'payment round finished with 3 attempts, seats still held' ($after.status -eq 'SEATS_HELD' -and $after.payment.attempts -eq 3) "$($after.status) attempts=$($after.payment.attempts)"
 
 # --- 3. Worker dies during payment that would succeed. ---
 Write-Host "`n[3] Kill the worker right after paying with 11111"

@@ -67,7 +67,6 @@ func TestOrderStatus_IsTerminal(t *testing.T) {
 	assert.False(t, OrderSeatsHeld.IsTerminal())
 	assert.False(t, OrderPaymentPending.IsTerminal())
 	assert.True(t, OrderConfirmed.IsTerminal())
-	assert.True(t, OrderPaymentFailed.IsTerminal())
 	assert.True(t, OrderExpired.IsTerminal())
 }
 

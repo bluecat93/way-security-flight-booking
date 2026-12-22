@@ -63,7 +63,7 @@ These answer the open questions in the spec. Each one goes into the README's "De
 | D7 | **"3 retries" = 3 automatic attempts with the same code**, 10 s timeout each. Retries are a loop in the workflow (each activity call has `MaximumAttempts: 1`). | Loop lets the UI show "attempt 2 of 3" live (R7). Alternative (Temporal RetryPolicy with MaximumAttempts 3) is mentioned in README. |
 | D8 | A timed-out attempt **counts as a failed attempt**. | Spec: "checks code within 10 seconds". |
 | D9 | Invalid code format (not exactly 5 digits) is **rejected immediately** and does **not** use an attempt. | It's input validation, not a payment failure. |
-| D10 | After final payment failure or expiry, **seats are released** and the order ends. User starts a new order. | Simple, clear terminal states. |
+| D10 | ~~After final payment failure the order ends~~ **Changed:** after 3 failed attempts the order goes back to `SEATS_HELD` (seats kept, paused timer continues) so the user can pay again. Only expiry releases the seats. | User shouldn't lose seats to a random failure; the hold timer still bounds it. |
 | D11 | "Real-time" = **frontend polls** (order every 1 s, seat map every 2 s). Countdown runs locally from `holdExpiresAt`. | Simplest correct solution. SSE/WebSockets → Future work. |
 | D12 | No database, no auth, no real payment provider. | Out of scope. Temporal holds all state. |
 | D13 | Frontend: **Vite + React + TypeScript**, hand-built seat grid, plain CSS, `react-router-dom`. No UI/seat-map library. | Seat status comes from our backend; a library would fight that. Fewer deps to explain. |

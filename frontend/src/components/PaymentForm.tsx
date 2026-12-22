@@ -45,9 +45,19 @@ export function PaymentForm({ canPay, pending, payment, onSubmit, submitting = f
     )
   }
 
+  // The last round of 3 attempts failed: the seats are still held and the
+  // timer carries on, so the user can simply try again.
+  const lastRoundFailed = canPay && payment.attempts >= payment.maxAttempts && !!payment.lastError
+
   return (
     <form className="card payment" aria-label="Payment" onSubmit={submit} noValidate>
       <h3>Pay</h3>
+      {lastRoundFailed && (
+        <p className="alert" role="alert">
+          Payment failed after {payment.maxAttempts} attempts ({payment.lastError}). Your seats are still held, so you
+          can try again before the timer runs out.
+        </p>
+      )}
       <label htmlFor="payment-code">5-digit payment code</label>
       <div className="payment-row">
         <input

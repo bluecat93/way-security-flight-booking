@@ -6,7 +6,6 @@ const STATUS_TEXT: Record<OrderStatus, string> = {
   SEATS_HELD: 'Seats held',
   PAYMENT_PENDING: 'Processing payment',
   CONFIRMED: 'Confirmed',
-  PAYMENT_FAILED: 'Payment failed',
   EXPIRED: 'Expired',
 }
 

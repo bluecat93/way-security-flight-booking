@@ -91,8 +91,8 @@ export function OrderPage() {
   }
 
   const flight = flights.find((f) => f.id === order.flightId)
-  // After a failed or expired order the seats were released: they're no longer "mine".
-  const released = order.status === 'PAYMENT_FAILED' || order.status === 'EXPIRED'
+  // After an expired order the seats were released: they're no longer "mine".
+  const released = order.status === 'EXPIRED'
   const mySeats = released ? [] : order.seats
   const selection = draft ?? mySeats
   const editable = order.status === 'CREATED' || order.status === 'SEATS_HELD'

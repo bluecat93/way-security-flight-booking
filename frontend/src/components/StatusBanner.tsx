@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { OrderView } from '../api/types'
 
-/** The final message once the order is finished (confirmed, failed or expired). */
+/** The final message once the order is finished (confirmed or expired). */
 export function StatusBanner({ order }: { order: OrderView }) {
   if (order.status === 'CONFIRMED') {
     return (
@@ -18,10 +18,10 @@ export function StatusBanner({ order }: { order: OrderView }) {
     )
   }
 
-  if (order.status === 'PAYMENT_FAILED' || order.status === 'EXPIRED') {
+  if (order.status === 'EXPIRED') {
     return (
       <section className="banner banner-error" role="alert">
-        <h2>{order.status === 'EXPIRED' ? 'Your seat hold expired' : 'Payment failed'}</h2>
+        <h2>Your seat hold expired</h2>
         <p>{order.failureReason}</p>
         <Link className="button button-primary" to="/">
           Start a new booking

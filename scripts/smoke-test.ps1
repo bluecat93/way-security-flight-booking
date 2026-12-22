@@ -54,26 +54,29 @@ $r = Call POST "/orders/$B/payment" @{ code = '12345' }; Check 'pay with no seat
 
 # A pays with 11111 -> CONFIRMED, seats booked
 $r = Call POST "/orders/$A/payment" @{ code = '11111' }; Check 'pay -> 202 PAYMENT_PENDING, timer paused' ($r.Status -eq 202 -and $r.Body.status -eq 'PAYMENT_PENDING' -and $null -eq $r.Body.holdExpiresAt) $r.Raw
-$o = WaitStatus $A @('CONFIRMED','PAYMENT_FAILED') 15
+$o = WaitStatus $A @('CONFIRMED') 15
 Check 'A CONFIRMED with FB- code' ($o.status -eq 'CONFIRMED' -and $o.confirmationCode -match '^FB-[0-9A-F]{6}$') ($o | ConvertTo-Json -Compress)
 Start-Sleep -Milliseconds 500
 Check "$s1 booked" ((SeatStatus FB303 $s1) -eq 'booked') ''
 $r = Call PUT "/orders/$A/seats" @{ seats = @($s3) }; Check 'change seats after confirm -> 409 INVALID_STATE' ($r.Status -eq 409 -and $r.Body.error.code -eq 'INVALID_STATE') $r.Raw
 
-# C pays with 00000 -> 3 attempts -> PAYMENT_FAILED, seat released
+# C pays with 00000 -> 3 attempts fail -> back to SEATS_HELD, seat still held, timer running
 $C = (Call POST '/orders' @{ flightId = 'FB303' }).Body.orderId
 Call PUT "/orders/$C/seats" @{ seats = @($s3) } | Out-Null
 Call POST "/orders/$C/payment" @{ code = '00000' } | Out-Null
-$o = WaitStatus $C @('CONFIRMED','PAYMENT_FAILED') 20
-Check 'C PAYMENT_FAILED after 3 attempts' ($o.status -eq 'PAYMENT_FAILED' -and $o.payment.attempts -eq 3 -and $o.failureReason -match '3 attempts') ($o | ConvertTo-Json -Compress)
-Start-Sleep -Milliseconds 500
-Check "$s3 released after failed payment" ((SeatStatus FB303 $s3) -eq 'available') ''
+$o = WaitStatus $C @('SEATS_HELD','CONFIRMED') 20
+Check 'C back to SEATS_HELD after 3 failed attempts' ($o.status -eq 'SEATS_HELD' -and $o.payment.attempts -eq 3 -and $o.payment.lastError -match 'declined' -and $o.holdExpiresAt) ($o | ConvertTo-Json -Compress)
+Check "$s3 still held after failed payment" ((SeatStatus FB303 $s3) -eq 'held') ''
+Call POST "/orders/$C/payment" @{ code = '11111' } | Out-Null
+$o = WaitStatus $C @('CONFIRMED') 15
+Check 'C pays again with 11111 -> CONFIRMED' ($o.status -eq 'CONFIRMED') ($o | ConvertTo-Json -Compress)
+$s3 = ((Call GET '/flights/FB303/seats').Body.seats | Where-Object status -eq 'available' | Select-Object -First 1).seatId
 
 # Normal code: should mostly succeed (15% x3 failure ~ 0.3%)
 $D = (Call POST '/orders' @{ flightId = 'FB303' }).Body.orderId
 Call PUT "/orders/$D/seats" @{ seats = @($s3) } | Out-Null
 Call POST "/orders/$D/payment" @{ code = '54321' } | Out-Null
-$o = WaitStatus $D @('CONFIRMED','PAYMENT_FAILED') 20
+$o = WaitStatus $D @('CONFIRMED','SEATS_HELD') 20
 Check 'D normal code CONFIRMED' ($o.status -eq 'CONFIRMED') ($o | ConvertTo-Json -Compress)
 
 # Expiry: B holds a seat, wait for the 30s hold to run out

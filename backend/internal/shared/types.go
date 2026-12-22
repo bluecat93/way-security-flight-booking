@@ -14,24 +14,26 @@ const (
 
 // OrderStatus is the stage an order is in.
 //
-//	CREATED → SEATS_HELD → PAYMENT_PENDING → CONFIRMED
-//	   │           │               └──────→ PAYMENT_FAILED
-//	   └───────────┴──────────────────────→ EXPIRED
+//	CREATED → SEATS_HELD ⇄ PAYMENT_PENDING → CONFIRMED
+//	   │           │
+//	   └───────────┴──→ EXPIRED
+//
+// A payment round that fails 3 times goes back to SEATS_HELD (seats still
+// held, timer running again), so the user can pay again before it expires.
 type OrderStatus string
 
-// Possible order states. The last three are terminal (the order is finished).
+// Possible order states. The last two are terminal (the order is finished).
 const (
 	OrderCreated        OrderStatus = "CREATED"         // no seats yet, timer running
 	OrderSeatsHeld      OrderStatus = "SEATS_HELD"      // seats held, timer running
 	OrderPaymentPending OrderStatus = "PAYMENT_PENDING" // paying, timer paused
 	OrderConfirmed      OrderStatus = "CONFIRMED"       // terminal: paid and booked
-	OrderPaymentFailed  OrderStatus = "PAYMENT_FAILED"  // terminal: seats released
 	OrderExpired        OrderStatus = "EXPIRED"         // terminal: seats released
 )
 
 // IsTerminal reports whether the order is finished and can no longer change.
 func (s OrderStatus) IsTerminal() bool {
-	return s == OrderConfirmed || s == OrderPaymentFailed || s == OrderExpired
+	return s == OrderConfirmed || s == OrderExpired
 }
 
 // ---------------------------------------------------------------------------

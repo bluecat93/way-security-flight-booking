@@ -31,8 +31,8 @@ restarts).
 | `TestConflictIsAllOrNothing` | asking for one taken + one free seat → 409 naming only the taken seat; the free one is **not** held | ✅ |
 | `TestSeatChangeFreesOldSeatsAndResetsTimer` | new seat held, old seat available and takeable by another order, `holdExpiresAt` moved later | ✅ |
 | `TestHoldExpires` | 20 s hold → `EXPIRED` with reason, seat available, paying afterwards → 409 | ✅ |
-| `TestPaymentDeclinedThreeTimes` | `00000` → 3 attempts → `PAYMENT_FAILED` "after 3 attempts … declined", seat released | ✅ |
-| `TestPaymentTimesOut` | `99999` → each attempt times out at 10 s → `PAYMENT_FAILED` after ~32 s, seat released | ✅ |
+| `TestPaymentDeclinedThreeTimesThenPayAgain` | `00000` → 3 attempts declined → back to `SEATS_HELD`, seat still held, timer running; pay again with `11111` → `CONFIRMED`, seat booked | ✅ |
+| `TestPaymentTimesOut` | `99999` → each attempt times out at 10 s → back to `SEATS_HELD` after ~32 s, "no response within 10 seconds", seat still held | ✅ |
 | `TestInvalidInput` | pay before holding → 409; unknown seat → 400 `INVALID_SEAT`; codes `123`, `abcde`, `123456`, empty → 400 `INVALID_PAYMENT_CODE` with attempts still 0; unknown flight/order → 404 | ✅ |
 | `TestHealth` | `/api/health` → 200 | ✅ |
 
@@ -43,7 +43,7 @@ The script starts its own worker, kills it with `Stop-Process -Force` at bad mom
 | # | Scenario | Result |
 |---|---|---|
 | D1 | Worker killed while a seat is held, kept down **longer than the 20 s hold**, restarted | ✅ The timer lives in the Temporal server, so on restart the order moved to `EXPIRED` straight away and the seat was released |
-| D2 | Worker killed during payment attempt 1 (`99999`), restarted after 5 s | ✅ Temporal timed attempt 1 out at 10 s, attempts 2 and 3 ran on the new worker, `PAYMENT_FAILED` with 3 attempts |
+| D2 | Worker killed during payment attempt 1 (`99999`), restarted after 5 s | ✅ Temporal timed attempt 1 out at 10 s, attempts 2 and 3 ran on the new worker, then back to `SEATS_HELD` after 3 attempts |
 | D3 | Worker killed right after paying with `11111`, restarted after 5 s | ✅ Payment resumed, order `CONFIRMED`, seat `booked` |
 
 Observed while the worker is down: the REST API can still **start** workflows, but anything that needs the
@@ -63,8 +63,8 @@ Server started with `HOLD_DURATION=2m`. "Second user" steps were done with a sec
 | M4 | Change seats | ✅ | Timer restarts; the released seat was immediately taken by the other order (HTTP 200) |
 | M5 | Wait until the timer hits 0 | ✅ | "Your seat hold expired after 2 minutes without payment. The seats have been released." Seat back to available |
 | M6 | Pay with a normal code | ✅ | `CONFIRMED`, booking reference shown, seats booked |
-| M7 | Pay with `00000` | ✅ | "Attempt N of 3" + "Attempt 1: payment declined. Trying again…", then "Payment failed after 3 attempts…", seat released |
-| M8 | Pay with `99999` | ✅ | ~10 s per attempt, failure after ~32 s with "no response within 10 seconds" (verified via API + integration test) |
+| M7 | Pay with `00000`, then `11111` | ✅ | "Attempt N of 3" + "Attempt 1: payment declined. Trying again…", then "Payment failed after 3 attempts (attempt 3: payment declined). Your seats are still held, so you can try again before the timer runs out." Timer continued from where it paused; paying again with `11111` → confirmed |
+| M8 | Pay with `99999` | ✅ | ~10 s per attempt, back to seats held after ~32 s with "no response within 10 seconds" (verified via API + integration test) |
 | M9 | Codes `123`, `abcde` | ✅ | Pay button stays disabled, "The code must be exactly 5 digits."; the API also rejects them without using an attempt |
 | M10 | Refresh / leave and come back | ✅ | Same state and correct timer. Leaving to the flights page shows "You have a booking in progress → Continue booking" (fixed during QA: it used to start a second order) |
 | M11 | Temporal UI / CLI | ✅ | `flight-FB101/202/303` running; each order is one `order-…` workflow whose history shows updates (seat changes, payment), activities (HoldSeats, ProcessPayment, SendConfirmation), timers and the book-seats signal |

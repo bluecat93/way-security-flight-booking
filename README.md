@@ -3,8 +3,8 @@
 Home assignment for **Way Security**. A user picks a flight, chooses seats, and pays with a 5-digit
 code. Seats are held for 15 minutes (the timer restarts on every seat change) and released
 automatically if the user doesn't pay. Payment is checked within 10 seconds, fails 15% of the time
-at random, and is tried 3 times before the order fails with a clear message. The page shows a live
-countdown and the order status.
+at random, and is tried 3 times. If all 3 fail, the user sees a clear message, keeps the seats and
+the remaining time, and can pay again. The page shows a live countdown and the order status.
 
 Everything that happens to an order is driven by **one Temporal workflow per order**. Seat
 inventory is a **second kind of workflow, one per flight**, so two people can never get the same seat.
@@ -27,7 +27,7 @@ flowchart LR
 
 - **OrderWorkflow** (`order-<uuid>`) owns one order from start to end: seats, the hold timer,
   payment attempts and the result. Status: `CREATED → SEATS_HELD → PAYMENT_PENDING → CONFIRMED`,
-  or it ends as `EXPIRED` / `PAYMENT_FAILED`.
+  or it ends as `EXPIRED`. A payment round that fails 3 times goes back to `SEATS_HELD`.
 - **FlightWorkflow** (`flight-FB101`, …) owns that flight's 60 seats. Temporal runs one handler
   at a time per workflow, so seat changes on a flight never overlap: no locks, no database.
 - The **REST server** has no state of its own. It starts workflows, reads them with Queries and
@@ -104,7 +104,7 @@ $env:HOLD_DURATION='2m'; go run ./cmd/server
 | Code | Behaviour |
 |---|---|
 | `11111` | Always succeeds |
-| `00000` | Always declined → 3 attempts → payment failed |
+| `00000` | Always declined → 3 attempts → failure message, seats still held, you can pay again |
 | `99999` | Never answers → each attempt times out at 10 s → fails after ~32 s |
 | any other 5 digits | Real simulation: 15% declined, random delay |
 
@@ -136,7 +136,7 @@ are in [QA.md](QA.md).
 | D7 | "3 retries" = 3 attempts with the same code, written as a loop in the workflow (each activity call has `MaximumAttempts: 1`) | So the UI can show "attempt 2 of 3" live. A Temporal RetryPolicy with 3 attempts would also work but hides the progress |
 | D8 | A timed-out attempt counts as a failed attempt | The spec says the code is checked within 10 seconds |
 | D9 | A code that isn't exactly 5 digits is rejected at once and doesn't use an attempt | It's an input error, not a payment failure |
-| D10 | After expiry or final payment failure the seats are released and the order ends | Simple, clear end states; the user starts a new booking |
+| D10 | After 3 failed payment attempts the order goes back to `SEATS_HELD`: seats stay held, the paused timer carries on, the user can pay again. Only expiry releases the seats and ends the order unpaid | The user shouldn't lose their seats or start over because of a random failure; the hold timer still limits how long seats can be blocked |
 | D11 | "Real-time" = the browser polls (order 1 s, seats 2 s) | Simplest thing that works; push is future work |
 | D12 | No database, no login, no real payment provider | Out of scope; Temporal holds all state |
 | D13 | Vite + React + TypeScript, hand-built seat map, plain CSS | Seat status comes from our backend; a seat-map library would fight that. Fewer dependencies to explain |
@@ -155,8 +155,10 @@ The spec leaves some points open. What I chose:
 - **What happens to the timer during payment?** It pauses. Seats can't be changed while paying.
 - **"Retries"**: 3 attempts in total with the same code, 1 second apart.
 - **Does a timeout count as a failure?** Yes, each attempt has a 10-second limit.
-- **What happens after the last failure?** The order ends as `PAYMENT_FAILED` with the reason,
-  and the seats are released.
+- **What happens after the last failure?** The spec says "order fails with indicative message".
+  I read that as the payment step failing, not the whole booking: the user sees why it failed,
+  keeps the seats, and the timer continues from where it paused, so they can try again (e.g. a
+  different code). If they don't pay before the timer runs out, the order expires as usual.
 - **Invalid code format**: rejected right away (HTTP 400) and doesn't use an attempt.
 - **Seat requests are all-or-nothing**: if any requested seat is taken, nothing changes, and the
   error says which seats were taken.
@@ -211,7 +213,8 @@ The spec leaves some points open. What I chose:
    private) and try the same seat → the second gets "just got taken by someone else".
 3. Change seats → the timer restarts. Open the order in the Temporal UI and show the history
    (updates, activities, timer).
-4. Pay with `00000` → "Attempt 1 of 3 … 2 … 3", then a clear failure and released seats.
+4. Pay with `00000` → "Attempt 1 of 3 … 2 … 3", then a clear failure message; the seats are still
+   held and the timer continues. Pay again with `11111` → confirmed.
    Start again and pay with a normal code → confirmation with a booking reference.
 5. Hold seats, kill the worker (Ctrl+C in its terminal), wait, start it again → the order carries on
    (or expires on time if you waited past the hold). This is why Temporal: the state lives in

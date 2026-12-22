@@ -36,6 +36,24 @@ describe('PaymentForm', () => {
     expect(screen.getByText('Hold your seats first, then you can pay.')).toBeInTheDocument()
   })
 
+  it('after 3 failed attempts explains the failure and lets the user pay again', () => {
+    const onSubmit = vi.fn()
+    render(
+      <PaymentForm
+        canPay
+        pending={false}
+        payment={{ attempts: 3, maxAttempts: 3, lastError: 'attempt 3: payment declined' }}
+        onSubmit={onSubmit}
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Payment failed after 3 attempts (attempt 3: payment declined). Your seats are still held',
+    )
+    typeCode('11111')
+    fireEvent.click(screen.getByRole('button', { name: 'Pay now' }))
+    expect(onSubmit).toHaveBeenCalledWith('11111')
+  })
+
   it('shows attempt progress and the last error while paying', () => {
     render(
       <PaymentForm
