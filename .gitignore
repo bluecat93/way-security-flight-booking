@@ -19,3 +19,6 @@ Thumbs.db
 # Local env files
 .env
 .env.*
+
+# Temporal dev server data (temporal server start-dev --db-filename temporal.db)
+temporal.db*

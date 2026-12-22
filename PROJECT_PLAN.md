@@ -138,7 +138,7 @@ flight-booking/
 ### 4.1 Ports and processes
 | Process | Command | Port |
 |---|---|---|
-| Temporal dev server | `temporal server start-dev` | 7233 (gRPC), **8233 (Web UI)** |
+| Temporal dev server | `temporal server start-dev --db-filename temporal.db` | 7233 (gRPC), **8233 (Web UI)** |
 | Worker | `go run ./cmd/worker` (in `backend/`) | — |
 | REST API | `go run ./cmd/server` (in `backend/`) | **8080** |
 | Frontend | `npm run dev` (in `frontend/`) | **5173**, proxies `/api` → 8080 |

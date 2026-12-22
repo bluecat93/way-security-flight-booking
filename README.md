@@ -72,7 +72,7 @@ Four terminals, from the repository root:
 
 | # | Terminal | Command |
 |---|---|---|
-| 1 | Temporal server | `temporal server start-dev` |
+| 1 | Temporal server | `temporal server start-dev --db-filename temporal.db` |
 | 2 | Worker | `cd backend; go run ./cmd/worker` |
 | 3 | REST server | `cd backend; go run ./cmd/server` |
 | 4 | Web app | `cd frontend; npm run dev` |
@@ -83,7 +83,11 @@ Four terminals, from the repository root:
 | REST API | http://localhost:8080/api |
 | Temporal UI (see every workflow and its history) | http://localhost:8233 |
 
-The dev server keeps everything in memory: restarting it resets all orders and seats.
+`--db-filename temporal.db` makes the dev server save its data to `temporal.db` (git-ignored), so
+orders and booked seats survive a restart of Temporal itself. Without it the dev server keeps
+everything in memory, and restarting it resets all orders and seats. To start fresh, stop Temporal
+and delete `temporal.db`. After restarting Temporal, restart the REST server too: it creates the
+flight workflows when it starts.
 
 ### Settings (environment variables)
 
@@ -190,7 +194,8 @@ The spec leaves some points open. What I chose:
   flight with thousands of changes would need it to keep its history small.
 - If the worker is down, reading an order waits ~10 s and then returns a friendly error; the UI
   recovers once the worker is back.
-- The Temporal dev server keeps state in memory; restarting it clears all bookings.
+- The Temporal dev server stores its data in one local SQLite file (`temporal.db`). That's fine for
+  a demo; production would run Temporal on PostgreSQL, MySQL or Cassandra.
 
 ## Future work (for a larger project)
 
