@@ -147,7 +147,7 @@ are in [QA.md](QA.md).
 | D1 | 3 hard-coded flights in `flights.json`, embedded in the binary | The task is about seats, not flight search. 3 flights show inventory is per flight |
 | D2 | One `FlightWorkflow` per flight owns its seats ("entity workflow") | Temporal handles one change at a time per workflow → no double booking without locks or a database. The spec leaves the inventory approach open |
 | D3 | One `OrderWorkflow` per order owns the whole order | Required by the spec |
-| D4 | Holding seats: Order → activity → **Update** on the flight. Releasing/booking: Order → **Signal** to the flight | Holding needs an answer ("ok" / "seat taken"). Release and book can't fail, so a one-way signal is enough. A workflow can't call another workflow's Update directly, so an activity does it |
+| D4 | Holding seats: Order → activity → **Update** on the flight. Releasing/booking: Order → **Signal** to the flight | Holding needs an answer ("ok" / "seat taken"). Release and book need no answer, so a one-way signal is enough; because a signal can still fail to be delivered, the order tries each one up to 3 times (`signalFlight`). A workflow can't call another workflow's Update directly, so an activity does it |
 | D5 | The 15-minute timer starts when the order is created and restarts on every successful seat change | Also cleans up orders where no seats were ever picked |
 | D6 | The timer is paused once payment starts; seats can't change during payment | Payment takes at most ~32 s; expiring in the middle of a payment would be confusing |
 | D7 | "3 retries" = 3 attempts with the same code, written as a loop in the workflow (each activity call has `MaximumAttempts: 1`) | So the UI can show "attempt 2 of 3" live. A Temporal RetryPolicy with 3 attempts would also work but hides the progress |
@@ -215,6 +215,13 @@ The spec leaves some points open. What I chose:
 - Debug reset only: a reset that lands in the instant between a successful payment and the flight
   booking the seats can leave that order `CONFIRMED` with no booked seats. It's a debug tool, so
   this isn't handled.
+- After an unclear `HoldSeats` failure (e.g. a timeout) the order asks the flight what it really
+  holds, so a lost answer doesn't leave them out of step. If that question fails too (rare), the
+  order keeps its old seats while the flight may hold the new ones until the order ends.
+- The `OrderWorkflow` logic changed (3 failed payments now end the order as `FAILED`) without
+  Temporal workflow versioning (`workflow.GetVersion`). An order started on the old code and still
+  open when the new worker replays it could fail with a non-determinism error. Fine for a demo
+  started fresh; a real deployment would use `GetVersion` or worker versioning.
 - The Temporal dev server stores its data in one local SQLite file (`temporal.db`). That's fine for
   a demo; production would run Temporal on PostgreSQL, MySQL or Cassandra.
 

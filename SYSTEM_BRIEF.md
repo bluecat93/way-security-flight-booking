@@ -108,8 +108,9 @@ Worker (Go) — one process, registers:
 | `order-cleared` | Signal | FlightWorkflow → OrderWorkflow | **Debug tool only**: the order's seats were wiped; order ends `CANCELLED` |
 
 Why an activity sits between order and flight for holding: a workflow can't call another
-workflow's Update directly, and holding needs an answer ("ok" or "taken"). Release and book can't
-conflict, so one-way Signals are enough.
+workflow's Update directly, and holding needs an answer ("ok" or "taken"). Release and book need no
+answer, so one-way Signals are enough; since delivery can fail, the order tries each one up to 3
+times (`signalFlight`).
 
 ### 2.3 Order lifecycle
 
@@ -176,7 +177,7 @@ Test names are exact Go/Vitest test names. Paths are relative to the repo root.
 
 | ID | Implemented in | Automated evidence | Manual check |
 |---|---|---|---|
-| **R1** Seat inventory, no double booking | `FlightWorkflow`: `hold-seats` Update handler (non-blocking, so atomic) and `flightState.hold` / `release` / `book` in `flight_workflow.go`. After an unclear `HoldSeats` failure the order re-checks the flight (`flightHolds` → `HeldSeats` activity → Query `get-order-seats`) so order and flight never disagree | `TestFlight_HoldSeats`, `TestFlight_OrderSeatsQuery`, `TestOrder_HoldSeatsAnswerLost_FlightHasTheSeats_ChangeAccepted`, `TestOrder_HoldSeatsAnswerLost_FlightDoesNotHaveThem_OrderUnchanged`, `TestHeldSeats`, `TestFlight_ConflictIsAllOrNothing`, `TestFlight_ReholdReplacesPreviousSelection`, `TestFlight_ReleaseAndBook`; integration `TestRaceForTheSameSeat` (5 orders race for one seat → exactly 1 × 200, 4 × 409), `TestConflictIsAllOrNothing` | Two browsers, same seat: the second gets "just got taken by someone else" |
+| **R1** Seat inventory, no double booking | `FlightWorkflow`: `hold-seats` Update handler (non-blocking, so atomic) and `flightState.hold` / `release` / `book` in `flight_workflow.go`. After an unclear `HoldSeats` failure the order re-checks the flight (`flightHolds` → `HeldSeats` activity → Query `get-order-seats`), so a lost answer doesn't leave them out of step (if that query also fails, see Known limitations) | `TestFlight_HoldSeats`, `TestFlight_OrderSeatsQuery`, `TestOrder_HoldSeatsAnswerLost_FlightHasTheSeats_ChangeAccepted`, `TestOrder_HoldSeatsAnswerLost_FlightDoesNotHaveThem_OrderUnchanged`, `TestHeldSeats`, `TestFlight_ConflictIsAllOrNothing`, `TestFlight_ReholdReplacesPreviousSelection`, `TestFlight_ReleaseAndBook`; integration `TestRaceForTheSameSeat` (5 orders race for one seat → exactly 1 × 200, 4 × 409), `TestConflictIsAllOrNothing` | Two browsers, same seat: the second gets "just got taken by someone else" |
 | **R2** 15-min hold, auto-release | `OrderWorkflow.waitForPaymentOrExpiry` (durable timer via `workflow.AwaitWithTimeout`) → `EXPIRED` + `releaseSeats` signal (tried up to 3 times, `signalFlight`). Default `DefaultHoldDuration = 15m` (`shared/names.go`) | `TestOrder_StartsCreatedWithTimerRunning_ExpiresWithoutSeats`, `TestOrder_SeatChangeResetsTimer_ThenExpiresAndReleases`, `TestOrder_CustomHoldDuration`, `TestOrder_ReleaseSignalIsRetried`; integration `TestHoldExpires`; durability script scenario 1 (timer fires correctly even though the worker was down) | Run the server with `HOLD_DURATION=30s`, hold a seat, wait |
 | **R3** Timer refresh on seat change | `handleSetSeats` → `restartTimer` | `TestOrder_SeatChangeResetsTimer_ThenExpiresAndReleases` (change at min 10 → expires at min 25); integration `TestSeatChangeFreesOldSeatsAndResetsTimer` | Change seats and watch the countdown jump back |
 | **R4** 10 s payment timeout | `pay`: `ScheduleToCloseTimeout` and `StartToCloseTimeout` both `shared.PaymentAttemptTimeout` (10 s), so queue time counts too | `TestOrder_PaymentActivityOptions` (asserts both 10 s timeouts and `MaximumAttempts: 1`), `TestOrder_PaymentTimeoutsThreeTimes_OrderFails`; integration `TestPaymentTimesOut` (code `99999`: 3 × 10 s ≈ 32 s) | Pay with `99999` |
@@ -216,7 +217,12 @@ Polling rather than push; no auth (anyone with an order link can act on it); sta
 uses ContinueAsNew (history grows); the dev server is a single SQLite file, not production Temporal;
 the debug reset is open; release/book signals are tried 3 times, with no per-seat expiry as a final
 safety net; a debug reset that lands between a successful payment and the booking can leave a
-`CONFIRMED` order without booked seats (debug-only).
+`CONFIRMED` order without booked seats (debug-only); if a `HoldSeats` answer is lost **and** the
+re-check query also fails (rare), the order keeps its old seats while the flight may hold the new
+ones; the `OrderWorkflow` change to `FAILED` after 3 failed payments was made without workflow
+versioning (`workflow.GetVersion`), so an order started on the old code and replayed by the new
+worker could hit a non-determinism error (fine for a demo started fresh; production would use
+`GetVersion` or worker versioning).
 
 ---
 

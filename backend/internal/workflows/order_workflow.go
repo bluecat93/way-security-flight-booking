@@ -190,8 +190,9 @@ func (o *orderState) handleSetSeats(ctx workflow.Context, req shared.SetSeatsReq
 	// "Seat taken" or "invalid seat" means the flight changed nothing. Any
 	// other failure (e.g. a timeout) is unclear: the flight may have applied
 	// the hold even though the answer never came back. Then we ask the
-	// flight what it really holds for us, so the order and the flight never
-	// disagree about the seats.
+	// flight what it really holds for us, so a lost answer doesn't leave the
+	// order and the flight out of step. (If that question fails too, the
+	// order keeps its old seats; see Known limitations in the README.)
 	if err != nil && (isSeatError(err) || !o.flightHolds(actCtx, req.SeatIDs)) {
 		return shared.OrderView{}, holdSeatsError(err)
 	}
