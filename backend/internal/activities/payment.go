@@ -12,6 +12,7 @@ import (
 )
 
 // Magic payment codes for demos and QA (PROJECT_PLAN.md, Section 4.6).
+// They only work when PaymentConfig.TestCodes is on (PAYMENT_TEST_CODES=true).
 const (
 	CodeAlwaysSucceeds = "11111"
 	CodeAlwaysDeclined = "00000"
@@ -27,7 +28,7 @@ const defaultSlowCodeDelay = 15 * time.Second
 // The order workflow runs it with a 10-second StartToCloseTimeout: if this
 // function takes longer, Temporal gives up on the attempt and cancels ctx.
 //
-// Outcomes:
+// Outcomes (the first three only with test codes turned on):
 //   - 11111: always succeeds
 //   - 00000: always declined
 //   - 99999: hangs longer than 10s, so the attempt times out
@@ -36,15 +37,18 @@ func (a *Activities) ProcessPayment(ctx context.Context, in shared.ProcessPaymen
 	logger := activity.GetLogger(ctx)
 	logger.Info("Payment attempt started", "orderId", in.OrderID, "attempt", in.Attempt)
 
-	switch in.Code {
-	case CodeAlwaysSucceeds:
+	cfg := a.Payment
+	switch {
+	case !cfg.TestCodes:
+		// Test codes off: every code goes through the simulation below.
+	case in.Code == CodeAlwaysSucceeds:
 		logger.Info("Payment approved (test code)", "orderId", in.OrderID, "attempt", in.Attempt)
 		return nil
-	case CodeAlwaysDeclined:
+	case in.Code == CodeAlwaysDeclined:
 		logger.Info("Payment declined (test code)", "orderId", in.OrderID, "attempt", in.Attempt)
 		return declined(in.Attempt)
-	case CodeAlwaysTimesOut:
-		delay := a.Payment.SlowCodeDelay
+	case in.Code == CodeAlwaysTimesOut:
+		delay := cfg.SlowCodeDelay
 		if delay == 0 {
 			delay = defaultSlowCodeDelay
 		}
@@ -55,7 +59,6 @@ func (a *Activities) ProcessPayment(ctx context.Context, in shared.ProcessPaymen
 	}
 
 	// Simulated processing time somewhere between MinDelay and MaxDelay.
-	cfg := a.Payment
 	delay := cfg.MinDelay + time.Duration(a.rand()*float64(cfg.MaxDelay-cfg.MinDelay))
 	if err := sleep(ctx, delay); err != nil {
 		return err

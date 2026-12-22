@@ -80,7 +80,7 @@ p { margin: 0 0 0.75rem; }
 .badge { border-radius: 999px; padding: 0.2rem 0.7rem; font-size: 0.8rem; font-weight: 700; white-space: nowrap; background: #eef1f7; }
 .badge-seats_held, .badge-payment_pending { background: #e5ecff; color: var(--primary); }
 .badge-confirmed { background: var(--success-bg); color: var(--success); }
-.badge-payment_failed, .badge-expired { background: var(--danger-bg); color: var(--danger); }
+.badge-failed, .badge-expired, .badge-cancelled { background: var(--danger-bg); color: var(--danger); }
 
 /* Countdown */
 .timer {

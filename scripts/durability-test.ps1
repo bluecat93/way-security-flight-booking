@@ -4,12 +4,14 @@
 # the worker process, so a crashed worker just picks up where it left off.
 #
 # Needs: Temporal dev server + REST server running (HOLD_DURATION=20s), and
-# NO other worker running (this script starts and kills its own).
+# NO other worker running (this script starts and kills its own, with the
+# test payment codes turned on).
 # Build the worker first:  cd backend; go build -o bin\worker.exe ./cmd/worker
 # Run:  pwsh scripts/durability-test.ps1
 $ErrorActionPreference = 'Stop'
 $base = 'http://localhost:8080/api'
 $workerExe = Join-Path $PSScriptRoot '..\backend\bin\worker.exe'
+$env:PAYMENT_TEST_CODES = 'true' # the worker started below inherits this
 $fails = 0
 
 function Check($name, $ok, $info = '') {
@@ -69,8 +71,8 @@ Stop-Process -Id $worker.Id -Force
 Write-Host "      worker killed during attempt 1; restarting in 5 s..."
 Start-Sleep 5
 $worker = Start-Worker
-$after = WaitStatus $o.orderId 'SEATS_HELD' 60
-Check 'payment round finished with 3 attempts, seats still held' ($after.status -eq 'SEATS_HELD' -and $after.payment.attempts -eq 3) "$($after.status) attempts=$($after.payment.attempts)"
+$after = WaitStatus $o.orderId 'FAILED' 60
+Check 'payment finished with 3 attempts, order FAILED' ($after.status -eq 'FAILED' -and $after.payment.attempts -eq 3) "$($after.status) attempts=$($after.payment.attempts)"
 
 # --- 3. Worker dies during payment that would succeed. ---
 Write-Host "`n[3] Kill the worker right after paying with 11111"

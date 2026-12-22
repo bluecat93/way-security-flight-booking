@@ -39,6 +39,22 @@ func (a *Activities) HoldSeats(ctx context.Context, in shared.HoldSeatsActivityI
 	return nil
 }
 
+// HeldSeats asks a flight's workflow which seats an order holds there.
+// The order workflow uses it after an unclear HoldSeats failure (for
+// example a timeout), when the flight may have applied the hold even
+// though the answer never arrived.
+func (a *Activities) HeldSeats(ctx context.Context, in shared.HeldSeatsInput) ([]string, error) {
+	value, err := a.Client.QueryWorkflow(ctx, shared.FlightWorkflowID(in.FlightID), "", shared.QueryOrderSeats, in.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	var seats []string
+	if err := value.Get(&seats); err != nil {
+		return nil, err
+	}
+	return seats, nil
+}
+
 // asBusinessError makes "seat taken" and "invalid seat" answers from the
 // flight workflow non-retryable, keeping their type and details so the order
 // workflow (and finally the REST API) can tell the user exactly what went

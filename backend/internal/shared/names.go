@@ -38,6 +38,9 @@ const (
 	SignalBookSeats = "book-seats"
 	// QueryGetSeats returns the current seat map.
 	QueryGetSeats = "get-seats"
+	// QueryOrderSeats returns the seats one order holds (argument: order ID).
+	// Used to double-check after an unclear hold-seats failure.
+	QueryOrderSeats = "get-order-seats"
 	// SignalResetSeats (debug tool) makes every seat available again and
 	// tells each order that was holding seats that it has been cleared.
 	SignalResetSeats = "reset-seats"

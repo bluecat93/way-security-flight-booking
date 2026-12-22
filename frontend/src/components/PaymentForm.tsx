@@ -13,10 +13,12 @@ interface PaymentFormProps {
   payment: PaymentView
   onSubmit: (code: string) => void
   submitting?: boolean
+  /** Whether the server accepts the test codes 11111 / 00000 / 99999 (PAYMENT_TEST_CODES). */
+  testCodes?: boolean
 }
 
 /** 5-digit payment code entry, plus live progress of the attempts. */
-export function PaymentForm({ canPay, pending, payment, onSubmit, submitting = false }: PaymentFormProps) {
+export function PaymentForm({ canPay, pending, payment, onSubmit, submitting = false, testCodes = false }: PaymentFormProps) {
   const [code, setCode] = useState('')
   const valid = CODE_PATTERN.test(code)
   const showFormatError = code.length > 0 && !valid
@@ -45,19 +47,9 @@ export function PaymentForm({ canPay, pending, payment, onSubmit, submitting = f
     )
   }
 
-  // The last round of 3 attempts failed: the seats are still held and the
-  // timer carries on, so the user can simply try again.
-  const lastRoundFailed = canPay && payment.attempts >= payment.maxAttempts && !!payment.lastError
-
   return (
     <form className="card payment" aria-label="Payment" onSubmit={submit} noValidate>
       <h3>Pay</h3>
-      {lastRoundFailed && (
-        <p className="alert" role="alert">
-          Payment failed after {payment.maxAttempts} attempts ({payment.lastError}). Your seats are still held, so you
-          can try again before the timer runs out.
-        </p>
-      )}
       <label htmlFor="payment-code">5-digit payment code</label>
       <div className="payment-row">
         <input
@@ -80,9 +72,11 @@ export function PaymentForm({ canPay, pending, payment, onSubmit, submitting = f
       <p id="payment-help" className={showFormatError ? 'error-text' : 'muted small'}>
         {showFormatError
           ? 'The code must be exactly 5 digits.'
-          : canPay
-            ? 'Test codes: 11111 always succeeds · 00000 always declines · 99999 times out'
-            : 'Hold your seats first, then you can pay.'}
+          : !canPay
+            ? 'Hold your seats first, then you can pay.'
+            : testCodes
+              ? 'Test codes: 11111 always succeeds · 00000 always declines · 99999 times out'
+              : `Any 5 digits. Up to ${payment.maxAttempts} attempts.`}
       </p>
     </form>
   )

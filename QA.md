@@ -4,17 +4,24 @@ Test run: 2026-12-20, Windows 11, Go 1.27.5, Temporal CLI dev server, Node 26, a
 real stack (Temporal dev server + worker + REST server + Vite dev server).
 Plan and checklist: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 7.
 
+> **Update 2026-12-22 (review fixes).** After an independent review the behaviour after 3 failed
+> payment attempts now follows the spec literally: the order ends as `FAILED`, its seats are
+> released, and the server sets the message. The test payment codes now need
+> `PAYMENT_TEST_CODES=true`. All automated checks below were re-run on 2026-12-22 against the
+> real stack (worker + server with `PAYMENT_TEST_CODES=true`). Rows still marked ⏳ are manual
+> browser checks that have not been repeated since the change.
+
 ## Summary
 
 | Level | How to run | Result |
 |---|---|---|
-| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test ./...` | ✅ 61 pass |
-| Frontend unit tests (seat map, countdown, payment form, API client, flights page) | `cd frontend; npm test` | ✅ 23 pass |
-| Frontend build + lint | `npm run build`, `npm run lint` | ✅ clean |
-| API end-to-end, Go (`integration` tag) | `go test -tags integration -count=1 -v ./integration/...` | ✅ 9 pass (~35 s) |
-| API smoke script | `pwsh scripts/smoke-test.ps1` | ✅ 22 checks pass |
-| Durability: kill/restart the worker | `pwsh scripts/durability-test.ps1` | ✅ 6 checks pass |
-| Manual browser checklist | below | ✅ 14 pass, 1 not run (M14) |
+| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 72 pass (2026-12-22) |
+| Frontend unit tests (seat map, countdown, payment form, status banner, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 35 pass (2026-12-22) |
+| Frontend build + lint | `npm run build`, `npm run lint` | ✅ clean (2026-12-22) |
+| API end-to-end, Go (`integration` tag) | `go test -tags integration -count=1 -v ./integration/...` | ✅ 9 pass (~45 s, 2026-12-22) |
+| API smoke script | `pwsh scripts/smoke-test.ps1` | ✅ 24 checks pass (2026-12-22) |
+| Durability: kill/restart the worker | `pwsh scripts/durability-test.ps1` | ✅ 6 checks pass (2026-12-22) |
+| Manual browser checklist | below | ✅ 12 pass, M7/M8 to repeat after the change (⏳), 1 not run (M14) |
 
 No open failures.
 
@@ -31,10 +38,10 @@ restarts).
 | `TestConflictIsAllOrNothing` | asking for one taken + one free seat → 409 naming only the taken seat; the free one is **not** held | ✅ |
 | `TestSeatChangeFreesOldSeatsAndResetsTimer` | new seat held, old seat available and takeable by another order, `holdExpiresAt` moved later | ✅ |
 | `TestHoldExpires` | 20 s hold → `EXPIRED` with reason, seat available, paying afterwards → 409 | ✅ |
-| `TestPaymentDeclinedThreeTimesThenPayAgain` | `00000` → 3 attempts declined → back to `SEATS_HELD`, seat still held, timer running; pay again with `11111` → `CONFIRMED`, seat booked | ✅ |
-| `TestPaymentTimesOut` | `99999` → each attempt times out at 10 s → back to `SEATS_HELD` after ~32 s, "no response within 10 seconds", seat still held | ✅ |
+| `TestPaymentDeclinedThreeTimes_OrderFails` | `00000` → 3 attempts declined → `FAILED` with "Payment failed after 3 attempts…", seat available again; paying or changing seats afterwards → 409 `INVALID_STATE` | ✅ |
+| `TestPaymentTimesOut` | `99999` → each attempt times out at 10 s → `FAILED` after ~32 s, reason says "no response within 10 seconds", seat available again | ✅ |
 | `TestInvalidInput` | pay before holding → 409; unknown seat → 400 `INVALID_SEAT`; codes `123`, `abcde`, `123456`, empty → 400 `INVALID_PAYMENT_CODE` with attempts still 0; unknown flight/order → 404 | ✅ |
-| `TestHealth` | `/api/health` → 200 | ✅ |
+| `TestHealth` | `/api/health` → 200, `testPaymentCodes: true` | ✅ |
 
 ## Durability (`scripts/durability-test.ps1`)
 
@@ -43,7 +50,7 @@ The script starts its own worker, kills it with `Stop-Process -Force` at bad mom
 | # | Scenario | Result |
 |---|---|---|
 | D1 | Worker killed while a seat is held, kept down **longer than the 20 s hold**, restarted | ✅ The timer lives in the Temporal server, so on restart the order moved to `EXPIRED` straight away and the seat was released |
-| D2 | Worker killed during payment attempt 1 (`99999`), restarted after 5 s | ✅ Temporal timed attempt 1 out at 10 s, attempts 2 and 3 ran on the new worker, then back to `SEATS_HELD` after 3 attempts |
+| D2 | Worker killed during payment attempt 1 (`99999`), restarted after 5 s | ✅ Temporal timed attempt 1 out at 10 s, attempts 2 and 3 ran on the new worker, then `FAILED` after 3 attempts |
 | D3 | Worker killed right after paying with `11111`, restarted after 5 s | ✅ Payment resumed, order `CONFIRMED`, seat `booked` |
 
 Observed while the worker is down: the REST API can still **start** workflows, but anything that needs the
@@ -63,8 +70,8 @@ Server started with `HOLD_DURATION=2m`. "Second user" steps were done with a sec
 | M4 | Change seats | ✅ | Timer restarts; the released seat was immediately taken by the other order (HTTP 200) |
 | M5 | Wait until the timer hits 0 | ✅ | "Your seat hold expired after 2 minutes without payment. The seats have been released." Seat back to available |
 | M6 | Pay with a normal code | ✅ | `CONFIRMED`, booking reference shown, seats booked |
-| M7 | Pay with `00000`, then `11111` | ✅ | "Attempt N of 3" + "Attempt 1: payment declined. Trying again…", then "Payment failed after 3 attempts (attempt 3: payment declined). Your seats are still held, so you can try again before the timer runs out." Timer continued from where it paused; paying again with `11111` → confirmed |
-| M8 | Pay with `99999` | ✅ | ~10 s per attempt, back to seats held after ~32 s with "no response within 10 seconds" (verified via API + integration test) |
+| M7 | Pay with `00000` | ⏳ | Expected: "Attempt N of 3" + "Attempt 1: payment declined. Trying again…", then the red "Payment failed" banner: "Payment failed after 3 attempts (attempt 3: payment declined). Your seats have been released. Please start a new booking." Seats shown as free |
+| M8 | Pay with `99999` | ⏳ | Expected: ~10 s per attempt, then `FAILED` after ~32 s with "no response within 10 seconds" |
 | M9 | Codes `123`, `abcde` | ✅ | Pay button stays disabled, "The code must be exactly 5 digits."; the API also rejects them without using an attempt |
 | M10 | Refresh / leave and come back | ✅ | Same state and correct timer. Leaving to the flights page shows "You have a booking in progress → Continue booking" (fixed during QA: it used to start a second order) |
 | M11 | Temporal UI / CLI | ✅ | `flight-FB101/202/303` running; each order is one `order-…` workflow whose history shows updates (seat changes, payment), activities (HoldSeats, ProcessPayment, SendConfirmation), timers and the book-seats signal |

@@ -1,6 +1,8 @@
 # End-to-end API smoke test against the running stack (Temporal + worker + server).
-# Start the server with a short hold so the expiry check finishes quickly:
-#   $env:HOLD_DURATION='30s'; go run ./cmd/server
+# Start the worker and the server with the test payment codes on, and the
+# server with a short hold so the expiry check finishes quickly:
+#   $env:PAYMENT_TEST_CODES='true'; go run ./cmd/worker
+#   $env:PAYMENT_TEST_CODES='true'; $env:HOLD_DURATION='30s'; go run ./cmd/server
 # Then run:  pwsh scripts/smoke-test.ps1      (PowerShell 7+)
 $ErrorActionPreference = 'Stop'
 $base = 'http://localhost:8080/api'
@@ -21,6 +23,7 @@ function SeatStatus($flight, $seat) { ((Call GET "/flights/$flight/seats").Body.
 
 # Health / flights
 $r = Call GET '/health'; Check 'health 200 + X-Server-Time' ($r.Status -eq 200 -and $r.Time) $r.Raw
+Check 'test payment codes on (PAYMENT_TEST_CODES=true)' ($r.Body.testPaymentCodes -eq $true) $r.Raw
 $r = Call GET '/flights'; Check 'flights: 3' ($r.Status -eq 200 -and $r.Body.Count -eq 3) $r.Raw
 $r = Call GET '/flights/FB303/seats'; Check 'seat map 60 seats, no orderId leak' ($r.Status -eq 200 -and $r.Body.seats.Count -eq 60 -and $r.Raw -notmatch 'orderId') $r.Raw.Substring(0,80)
 
@@ -60,16 +63,15 @@ Start-Sleep -Milliseconds 500
 Check "$s1 booked" ((SeatStatus FB303 $s1) -eq 'booked') ''
 $r = Call PUT "/orders/$A/seats" @{ seats = @($s3) }; Check 'change seats after confirm -> 409 INVALID_STATE' ($r.Status -eq 409 -and $r.Body.error.code -eq 'INVALID_STATE') $r.Raw
 
-# C pays with 00000 -> 3 attempts fail -> back to SEATS_HELD, seat still held, timer running
+# C pays with 00000 -> 3 attempts fail -> order FAILED, seat released, no more payment
 $C = (Call POST '/orders' @{ flightId = 'FB303' }).Body.orderId
 Call PUT "/orders/$C/seats" @{ seats = @($s3) } | Out-Null
 Call POST "/orders/$C/payment" @{ code = '00000' } | Out-Null
-$o = WaitStatus $C @('SEATS_HELD','CONFIRMED') 20
-Check 'C back to SEATS_HELD after 3 failed attempts' ($o.status -eq 'SEATS_HELD' -and $o.payment.attempts -eq 3 -and $o.payment.lastError -match 'declined' -and $o.holdExpiresAt) ($o | ConvertTo-Json -Compress)
-Check "$s3 still held after failed payment" ((SeatStatus FB303 $s3) -eq 'held') ''
-Call POST "/orders/$C/payment" @{ code = '11111' } | Out-Null
-$o = WaitStatus $C @('CONFIRMED') 15
-Check 'C pays again with 11111 -> CONFIRMED' ($o.status -eq 'CONFIRMED') ($o | ConvertTo-Json -Compress)
+$o = WaitStatus $C @('FAILED','CONFIRMED') 20
+Check 'C FAILED after 3 failed attempts, with a reason' ($o.status -eq 'FAILED' -and $o.payment.attempts -eq 3 -and $o.failureReason -match 'Payment failed after 3 attempts' -and $null -eq $o.holdExpiresAt) ($o | ConvertTo-Json -Compress)
+Start-Sleep -Milliseconds 500
+Check "$s3 released after failed payment" ((SeatStatus FB303 $s3) -eq 'available') ''
+$r = Call POST "/orders/$C/payment" @{ code = '11111' }; Check 'pay a FAILED order -> 409 INVALID_STATE' ($r.Status -eq 409 -and $r.Body.error.code -eq 'INVALID_STATE') $r.Raw
 $s3 = ((Call GET '/flights/FB303/seats').Body.seats | Where-Object status -eq 'available' | Select-Object -First 1).seatId
 
 # Normal code: should mostly succeed (15% x3 failure ~ 0.3%)

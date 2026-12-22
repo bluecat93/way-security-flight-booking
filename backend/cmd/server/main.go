@@ -50,9 +50,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	rest := api.NewServer(c, cfg.HoldDuration, logger)
+	rest.TestPaymentCodes = cfg.PaymentTestCodes
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.APIPort,
-		Handler:           api.NewServer(c, cfg.HoldDuration, logger).Handler(),
+		Handler:           rest.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -67,7 +70,8 @@ func main() {
 		_ = srv.Shutdown(ctx)
 	}()
 
-	logger.Info("REST API listening", "url", "http://localhost:"+cfg.APIPort+"/api", "holdDuration", cfg.HoldDuration)
+	logger.Info("REST API listening", "url", "http://localhost:"+cfg.APIPort+"/api", "holdDuration", cfg.HoldDuration,
+		"paymentTestCodes", cfg.PaymentTestCodes)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("Server error", "error", err)
 		os.Exit(1)

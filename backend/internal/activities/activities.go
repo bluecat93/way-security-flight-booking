@@ -20,6 +20,9 @@ type PaymentConfig struct {
 	FailureRate float64       // chance (0..1) that one attempt is declined
 	MinDelay    time.Duration // shortest simulated processing time
 	MaxDelay    time.Duration // longest simulated processing time
+	// TestCodes turns on the magic codes 11111 / 00000 / 99999. When off,
+	// every code goes through the normal random simulation.
+	TestCodes bool
 	// SlowCodeDelay is how long the magic code 99999 "hangs". It must be
 	// longer than shared.PaymentAttemptTimeout (10s) so every attempt times
 	// out. 0 means 15 seconds. Tests set it lower.

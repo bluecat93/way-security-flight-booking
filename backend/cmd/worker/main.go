@@ -53,11 +53,12 @@ func main() {
 			FailureRate: cfg.PaymentFailureRate,
 			MinDelay:    cfg.PaymentMinDelay,
 			MaxDelay:    cfg.PaymentMaxDelay,
+			TestCodes:   cfg.PaymentTestCodes,
 		},
 	})
 
 	logger.Info("Worker starting", "taskQueue", shared.TaskQueue, "temporal", cfg.TemporalAddress,
-		"paymentFailureRate", cfg.PaymentFailureRate)
+		"paymentFailureRate", cfg.PaymentFailureRate, "paymentTestCodes", cfg.PaymentTestCodes)
 
 	// Run until Ctrl+C. In-flight work is handed back to Temporal on exit.
 	if err := w.Run(worker.InterruptCh()); err != nil {

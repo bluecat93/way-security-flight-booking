@@ -7,6 +7,7 @@ const STATUS_TEXT: Record<OrderStatus, string> = {
   PAYMENT_PENDING: 'Processing payment',
   CONFIRMED: 'Confirmed',
   EXPIRED: 'Expired',
+  FAILED: 'Payment failed',
   CANCELLED: 'Cancelled',
 }
 

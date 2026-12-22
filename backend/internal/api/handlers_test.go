@@ -96,7 +96,7 @@ func TestHealthAndServerTimeHeader(t *testing.T) {
 	h, _ := newTestServer(t)
 	rec := do(h, "GET", "/api/health", "")
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"status":"ok"}`, rec.Body.String())
+	assert.JSONEq(t, `{"status":"ok","testPaymentCodes":false}`, rec.Body.String())
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 
 	_, err := time.Parse(time.RFC3339Nano, rec.Header().Get("X-Server-Time"))

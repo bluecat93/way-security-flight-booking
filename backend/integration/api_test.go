@@ -6,9 +6,9 @@
 //
 // Run the stack (short hold so the expiry test is quick), then the tests:
 //
-//	temporal server start-dev
-//	go run ./cmd/worker
-//	$env:HOLD_DURATION='20s'; go run ./cmd/server
+//	temporal server start-dev --db-filename temporal.db
+//	$env:PAYMENT_TEST_CODES='true'; go run ./cmd/worker
+//	$env:PAYMENT_TEST_CODES='true'; $env:HOLD_DURATION='20s'; go run ./cmd/server
 //	go test -tags integration -count=1 -v ./integration/...
 //
 // Set API_URL to test a server somewhere other than http://localhost:8080/api.
@@ -196,8 +196,14 @@ func claimSeats(t *testing.T, n int) (flightID string, seats []string) {
 // ---------------------------------------------------------------------------
 
 func TestHealth(t *testing.T) {
-	var body map[string]string
+	var body struct {
+		Status           string `json:"status"`
+		TestPaymentCodes bool   `json:"testPaymentCodes"`
+	}
 	require.Equal(t, http.StatusOK, call(t, "GET", "/health", nil, &body))
+	assert.Equal(t, "ok", body.Status)
+	// The payment tests below use 00000 and 99999, so they need the codes on.
+	assert.True(t, body.TestPaymentCodes, "start the worker and server with PAYMENT_TEST_CODES=true")
 }
 
 // Happy path: hold seats, pay with the always-succeeds code, get confirmed.
@@ -347,10 +353,10 @@ func TestHoldExpires(t *testing.T) {
 	assert.Equal(t, "INVALID_STATE", e.Error.Code)
 }
 
-// The always-declined code uses up all 3 attempts. The order then goes back
-// to SEATS_HELD with the seat still held and the timer running again, and a
-// second payment with a good code books the seat.
-func TestPaymentDeclinedThreeTimesThenPayAgain(t *testing.T) {
+// The always-declined code uses up all 3 attempts. The order then FAILS
+// with an indicative message, the seat goes back to the flight, and the
+// order can't be paid any more.
+func TestPaymentDeclinedThreeTimes_OrderFails(t *testing.T) {
 	t.Parallel()
 	flight, seats := claimSeats(t, 1)
 
@@ -361,23 +367,24 @@ func TestPaymentDeclinedThreeTimesThenPayAgain(t *testing.T) {
 	status, _ = pay(t, o.OrderID, "00000")
 	require.Equal(t, http.StatusAccepted, status)
 
-	failed := waitFor(t, o.OrderID, "SEATS_HELD", 20*time.Second)
+	failed := waitFor(t, o.OrderID, "FAILED", 20*time.Second)
 	assert.Equal(t, 3, failed.Payment.Attempts)
 	assert.Contains(t, failed.Payment.LastError, "declined")
-	assert.NotNil(t, failed.HoldExpiresAt, "timer runs again")
-	assert.Empty(t, failed.FailureReason)
-	assert.Equal(t, "held", seatStatuses(t, flight)[seats[0]])
+	assert.Contains(t, failed.FailureReason, "Payment failed after 3 attempts")
+	assert.Nil(t, failed.HoldExpiresAt)
+	assert.Eventually(t, func() bool { return seatStatuses(t, flight)[seats[0]] == "available" },
+		5*time.Second, 250*time.Millisecond, "the seat is released")
 
-	status, _ = pay(t, o.OrderID, "11111")
-	require.Equal(t, http.StatusAccepted, status)
-	done := waitFor(t, o.OrderID, "CONFIRMED", 15*time.Second)
-	assert.Equal(t, 1, done.Payment.Attempts)
-	assert.Eventually(t, func() bool { return seatStatuses(t, flight)[seats[0]] == "booked" },
-		5*time.Second, 250*time.Millisecond)
+	status, e := pay(t, o.OrderID, "11111")
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "INVALID_STATE", e.Error.Code)
+	status, e = setSeats(t, o.OrderID, seats[0])
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "INVALID_STATE", e.Error.Code)
 }
 
 // The never-answers code: each attempt times out after 10 s, 3 attempts,
-// then the order is back to SEATS_HELD with the seat still held.
+// then the order FAILS and the seat is released.
 func TestPaymentTimesOut(t *testing.T) {
 	t.Parallel()
 	flight, seats := claimSeats(t, 1)
@@ -390,14 +397,16 @@ func TestPaymentTimesOut(t *testing.T) {
 	status, _ = pay(t, o.OrderID, "99999")
 	require.Equal(t, http.StatusAccepted, status)
 
-	failed := waitFor(t, o.OrderID, "SEATS_HELD", 60*time.Second)
+	failed := waitFor(t, o.OrderID, "FAILED", 60*time.Second)
 	took := time.Since(started)
 	assert.Equal(t, 3, failed.Payment.Attempts)
 	assert.Contains(t, failed.Payment.LastError, "no response within 10 seconds")
+	assert.Contains(t, failed.FailureReason, "no response within 10 seconds")
 	// 3 × 10 s timeouts + 2 × 1 s pauses ≈ 32 s.
 	assert.Greater(t, took, 29*time.Second)
 	assert.Less(t, took, 45*time.Second)
-	assert.Equal(t, "held", seatStatuses(t, flight)[seats[0]])
+	assert.Eventually(t, func() bool { return seatStatuses(t, flight)[seats[0]] == "available" },
+		5*time.Second, 250*time.Millisecond, "the seat is released")
 }
 
 // Bad input is rejected straight away and doesn't use up a payment attempt.

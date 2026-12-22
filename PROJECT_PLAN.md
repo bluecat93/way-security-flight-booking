@@ -63,7 +63,7 @@ These answer the open questions in the spec. Each one goes into the README's "De
 | D7 | **"3 retries" = 3 automatic attempts with the same code**, 10 s timeout each. Retries are a loop in the workflow (each activity call has `MaximumAttempts: 1`). | Loop lets the UI show "attempt 2 of 3" live (R7). Alternative (Temporal RetryPolicy with MaximumAttempts 3) is mentioned in README. |
 | D8 | A timed-out attempt **counts as a failed attempt**. | Spec: "checks code within 10 seconds". |
 | D9 | Invalid code format (not exactly 5 digits) is **rejected immediately** and does **not** use an attempt. | It's input validation, not a payment failure. |
-| D10 | ~~After final payment failure the order ends~~ **Changed:** after 3 failed attempts the order goes back to `SEATS_HELD` (seats kept, paused timer continues) so the user can pay again. Only expiry releases the seats. | User shouldn't lose seats to a random failure; the hold timer still bounds it. |
+| D10 | After 3 failed attempts the order ends as `FAILED` and releases its seats, with an indicative `failureReason`. *(Changed back after review: an interim version let the user pay again with seats still held; the spec says the order fails.)* | Spec: "After 3 failures, order fails with indicative message". |
 | D11 | "Real-time" = **frontend polls** (order every 1 s, seat map every 2 s). Countdown runs locally from `holdExpiresAt`. | Simplest correct solution. SSE/WebSockets → Future work. |
 | D12 | No database, no auth, no real payment provider. | Out of scope. Temporal holds all state. |
 | D13 | Frontend: **Vite + React + TypeScript**, hand-built seat grid, plain CSS, `react-router-dom`. No UI/seat-map library. | Seat status comes from our backend; a library would fight that. Fewer deps to explain. |
@@ -184,7 +184,7 @@ const (
     OrderSeatsHeld      OrderStatus = "SEATS_HELD"      // seats held, timer running
     OrderPaymentPending OrderStatus = "PAYMENT_PENDING" // paying, timer paused
     OrderConfirmed      OrderStatus = "CONFIRMED"       // terminal
-    OrderPaymentFailed  OrderStatus = "PAYMENT_FAILED"  // terminal, seats released
+    OrderFailed         OrderStatus = "FAILED"          // terminal, seats released
     OrderExpired        OrderStatus = "EXPIRED"         // terminal, seats released
 )
 
@@ -285,7 +285,7 @@ const (
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
-| `GET /api/health` | — | `200 {"status":"ok"}` | — |
+| `GET /api/health` | — | `200 {"status":"ok","testPaymentCodes":false}` | — |
 | `GET /api/flights` | — | `200 Flight[]` | — |
 | `GET /api/flights/{flightId}/seats` | — | `200 FlightSeatsView` | 404 `FLIGHT_NOT_FOUND` |
 | `POST /api/orders` | `{"flightId":"FB101"}` | `201 OrderView` | 400 `VALIDATION_ERROR`, 404 `FLIGHT_NOT_FOUND` |
@@ -312,14 +312,15 @@ Mapping Temporal error type → HTTP: `SeatUnavailable`→409 `SEAT_UNAVAILABLE`
 | `HOLD_DURATION` | `15m` | server (passes it into the workflow, see note) | Seat hold length |
 | `PAYMENT_FAILURE_RATE` | `0.15` | worker | Probability an attempt is declined |
 | `PAYMENT_MIN_DELAY` / `PAYMENT_MAX_DELAY` | `500ms` / `3s` | worker | Simulated processing time |
+| `PAYMENT_TEST_CODES` | `false` | worker, server | Turns on the magic payment codes below (server: reports it in `/api/health` for the UI hint) |
 
 **Note on `HOLD_DURATION`:** workflows must not read env vars (that would break deterministic replay). So the **REST server** reads it and passes it in via `OrderWorkflowInput.HoldDuration` (Section 4.3). Zero means `DefaultHoldDuration`.
 
-**Magic payment codes** (worker, for demos and QA):
+**Magic payment codes** (worker, for demos and QA; only with `PAYMENT_TEST_CODES=true`):
 | Code | Behaviour |
 |---|---|
-| `00000` | Always declined → shows 3 failed attempts → `PAYMENT_FAILED` |
-| `99999` | Always sleeps 15 s → every attempt times out at 10 s → `PAYMENT_FAILED` |
+| `00000` | Always declined → shows 3 failed attempts → `FAILED` |
+| `99999` | Always sleeps 15 s → every attempt times out at 10 s → `FAILED` |
 | `11111` | Always succeeds |
 | anything else (5 digits) | 15% random decline, random delay |
 
@@ -327,7 +328,7 @@ Mapping Temporal error type → HTTP: `SeatUnavailable`→409 `SEAT_UNAVAILABLE`
 ```go
 const (
     DefaultHoldDuration     = 15 * time.Minute
-    PaymentAttemptTimeout   = 10 * time.Second // StartToCloseTimeout of ProcessPayment
+    PaymentAttemptTimeout   = 10 * time.Second // ScheduleToClose + StartToClose timeout of ProcessPayment
     MaxPaymentAttempts      = 3
     PaymentRetryDelay       = 1 * time.Second  // pause between attempts (workflow.Sleep)
 )
@@ -380,11 +381,11 @@ LOOP (hold phase):
 PAYMENT:
     for attempt := 1..3:
         payment.attempts = attempt
-        err = ExecuteActivity(ProcessPayment, StartToCloseTimeout=10s, RetryPolicy{MaximumAttempts:1})
+        err = ExecuteActivity(ProcessPayment, ScheduleToCloseTimeout=10s, StartToCloseTimeout=10s, RetryPolicy{MaximumAttempts:1})
         if err == nil → SUCCESS
         payment.lastError = "Attempt N: declined" | "Attempt N: timed out after 10s"
         if attempt < 3 → workflow.Sleep(PaymentRetryDelay)
-    status=PAYMENT_FAILED, failureReason="Payment failed after 3 attempts: <lastError>"
+    status=FAILED, failureReason="Payment failed after 3 attempts: <lastError>"
     → RELEASE and END
 
 SUCCESS:
@@ -431,7 +432,7 @@ func (a *Activities) SendConfirmation(ctx, SendConfirmationInput) error
   - **CountdownTimer:** `mm:ss` from `holdExpiresAt` corrected by `X-Server-Time`; ticks every 250 ms; turns red under 1 min; shows "paused" during payment.
   - **OrderSummary:** flight, seats, status badge.
   - **PaymentForm:** 5-digit input (digits only, client-side check), "Pay" → `POST payment`. Shows "Processing… attempt N of 3" and last error.
-  - **StatusBanner:** clear messages for `CONFIRMED` (with confirmation code), `PAYMENT_FAILED` (reason), `EXPIRED`; button "Start a new booking".
+  - **StatusBanner:** clear messages for `CONFIRMED` (with confirmation code), `FAILED` (reason), `EXPIRED`; button "Start a new booking".
   - Errors from the API (409 seat taken etc.) shown inline, seat map refreshed immediately.
 - `src/api/types.ts` mirrors 4.3/4.4 exactly.
 
@@ -529,7 +530,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 - set-seats / payment in wrong state → `InvalidState`; empty seats → `InvalidSeat`; bad code (`1234`, `abcde`, `123456`) → `InvalidPaymentCode`, attempts stay 0 (D9)
 - payment success on attempt 1 → `CONFIRMED`, `book-seats` signalled, confirmation activity called, code format `FB-XXXXXX`
 - fail, fail, succeed → `CONFIRMED`, attempts=3
-- fail ×3 → `PAYMENT_FAILED`, `release-seats` signalled, reason mentions 3 attempts (R5, R8)
+- fail ×3 → `FAILED`, `release-seats` signalled, reason mentions 3 attempts (R5, R8)
 - timeout errors count as failures (D8)
 - timer paused during payment: payment starting at minute 14:59 and taking 30 s does **not** expire (D6)
 - expiry while a seat change is in flight waits for it, then re-evaluates
@@ -577,8 +578,8 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
    - two orders race for the same seat (parallel requests) → exactly one wins, other gets 409
    - seat change frees old seats for others
    - expiry after 20 s → `EXPIRED`, seats available again
-   - code `00000` → `PAYMENT_FAILED`, attempts 3, seats released
-   - code `99999` → `PAYMENT_FAILED` after ~32 s with "timed out" message
+   - code `00000` → `FAILED`, attempts 3, seats released
+   - code `99999` → `FAILED` after ~32 s with "timed out" message
    - invalid code → 400, attempts 0
    - set-seats after confirmation → 409 `INVALID_STATE`
 3. Run the **manual QA checklist** (Section 7.3) in the browser and record results in `QA.md`.
@@ -639,8 +640,8 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 | M4 | Change seats in browser 1 | Timer resets; old seat becomes free in browser 2 within ~2 s |
 | M5 | Wait until timer hits 0 | Status `EXPIRED`, clear message, seats free for others |
 | M6 | New order, pay with a normal code (repeat ~5×) | Mostly `CONFIRMED` with code; attempt counter visible |
-| M7 | Pay with `00000` | Attempts 1→2→3 visible, then `PAYMENT_FAILED` + reason, seats released |
-| M8 | Pay with `99999` | Each attempt ~10 s, "timed out" message, then `PAYMENT_FAILED` |
+| M7 | Pay with `00000` | Attempts 1→2→3 visible, then `FAILED` + reason, seats released |
+| M8 | Pay with `99999` | Each attempt ~10 s, "timed out" message, then `FAILED` |
 | M9 | Pay with `123`, `abcde` | Rejected instantly, attempts stay 0 |
 | M10 | Refresh page mid-flow / open order URL in new tab | Same state, timer correct |
 | M11 | Temporal UI (localhost:8233) | One `order-…` workflow per order, `flight-…` workflows; history shows timers, updates, activities, signals |

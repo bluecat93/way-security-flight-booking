@@ -36,22 +36,13 @@ describe('PaymentForm', () => {
     expect(screen.getByText('Hold your seats first, then you can pay.')).toBeInTheDocument()
   })
 
-  it('after 3 failed attempts explains the failure and lets the user pay again', () => {
-    const onSubmit = vi.fn()
-    render(
-      <PaymentForm
-        canPay
-        pending={false}
-        payment={{ attempts: 3, maxAttempts: 3, lastError: 'attempt 3: payment declined' }}
-        onSubmit={onSubmit}
-      />,
-    )
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Payment failed after 3 attempts (attempt 3: payment declined). Your seats are still held',
-    )
-    typeCode('11111')
-    fireEvent.click(screen.getByRole('button', { name: 'Pay now' }))
-    expect(onSubmit).toHaveBeenCalledWith('11111')
+  it('only shows the test codes when the server has them turned on', () => {
+    const { rerender } = render(<PaymentForm canPay pending={false} payment={payment} onSubmit={() => {}} />)
+    expect(screen.queryByText(/11111/)).not.toBeInTheDocument()
+    expect(screen.getByText('Any 5 digits. Up to 3 attempts.')).toBeInTheDocument()
+
+    rerender(<PaymentForm canPay pending={false} payment={payment} onSubmit={() => {}} testCodes />)
+    expect(screen.getByText(/11111 always succeeds/)).toBeInTheDocument()
   })
 
   it('shows attempt progress and the last error while paying', () => {

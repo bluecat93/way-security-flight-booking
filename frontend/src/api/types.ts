@@ -8,13 +8,14 @@ export type SeatStatus = 'available' | 'held' | 'booked'
 
 export type OrderStatus =
   | 'CREATED' // no seats yet, timer running
-  | 'SEATS_HELD' // seats held, timer running (also after a failed payment round)
+  | 'SEATS_HELD' // seats held, timer running
   | 'PAYMENT_PENDING' // paying, timer paused
   | 'CONFIRMED' // terminal
   | 'EXPIRED' // terminal, seats released
+  | 'FAILED' // terminal, payment failed 3 times, seats released
   | 'CANCELLED' // terminal, cleared by the debug reset tool
 
-export const TERMINAL_STATUSES: readonly OrderStatus[] = ['CONFIRMED', 'EXPIRED', 'CANCELLED']
+export const TERMINAL_STATUSES: readonly OrderStatus[] = ['CONFIRMED', 'EXPIRED', 'FAILED', 'CANCELLED']
 
 export function isTerminal(status: OrderStatus): boolean {
   return TERMINAL_STATUSES.includes(status)

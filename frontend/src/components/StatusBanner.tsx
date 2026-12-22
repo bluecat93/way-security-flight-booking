@@ -1,7 +1,16 @@
 import { Link } from 'react-router-dom'
 import type { OrderView } from '../api/types'
 
-/** The final message once the order is finished (confirmed, expired or cancelled). */
+const FAILURE_TITLES: Partial<Record<OrderView['status'], string>> = {
+  EXPIRED: 'Your seat hold expired',
+  FAILED: 'Payment failed',
+  CANCELLED: 'This booking was cleared',
+}
+
+/**
+ * The final message once the order is finished. For a failed order the text
+ * comes from the server (failureReason), so the UI never makes up its own.
+ */
 export function StatusBanner({ order }: { order: OrderView }) {
   if (order.status === 'CONFIRMED') {
     return (
@@ -18,10 +27,11 @@ export function StatusBanner({ order }: { order: OrderView }) {
     )
   }
 
-  if (order.status === 'EXPIRED' || order.status === 'CANCELLED') {
+  const title = FAILURE_TITLES[order.status]
+  if (title) {
     return (
       <section className="banner banner-error" role="alert">
-        <h2>{order.status === 'EXPIRED' ? 'Your seat hold expired' : 'This booking was cleared'}</h2>
+        <h2>{title}</h2>
         <p>{order.failureReason}</p>
         <Link className="button button-primary" to="/">
           Start a new booking

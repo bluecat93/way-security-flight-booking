@@ -38,6 +38,10 @@ type Server struct {
 	holdDuration time.Duration
 	logger       *slog.Logger
 
+	// TestPaymentCodes is reported by GET /api/health, so the web app only
+	// shows the test-code hint when the codes work (PAYMENT_TEST_CODES).
+	TestPaymentCodes bool
+
 	// How long createOrder keeps trying to read a brand-new order, and how
 	// long to wait between tries. Tests shorten these.
 	firstQueryTimeout time.Duration
@@ -61,7 +65,7 @@ const requestTimeout = 15 * time.Second
 
 // GET /api/health
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "testPaymentCodes": s.TestPaymentCodes})
 }
 
 // GET /api/flights

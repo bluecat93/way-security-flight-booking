@@ -32,9 +32,12 @@ export function OrderPage() {
   const [message, setMessage] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [paying, setPaying] = useState(false)
+  const [testCodes, setTestCodes] = useState(false)
 
   useEffect(() => {
     api.listFlights().then(setFlights, () => {})
+    // Only mention the test payment codes when the server has them turned on.
+    api.health().then((h) => setTestCodes(h.testPaymentCodes === true), () => {})
   }, [])
 
   // Poll the order every second until it is finished (then it can't change).
@@ -91,8 +94,8 @@ export function OrderPage() {
   }
 
   const flight = flights.find((f) => f.id === order.flightId)
-  // After an expired or cancelled order the seats were released: they're no longer "mine".
-  const released = order.status === 'EXPIRED' || order.status === 'CANCELLED'
+  // After an expired, failed or cancelled order the seats were released: they're no longer "mine".
+  const released = order.status === 'EXPIRED' || order.status === 'FAILED' || order.status === 'CANCELLED'
   const mySeats = released ? [] : order.seats
   const selection = draft ?? mySeats
   const editable = order.status === 'CREATED' || order.status === 'SEATS_HELD'
@@ -190,6 +193,7 @@ export function OrderPage() {
             pending={order.status === 'PAYMENT_PENDING'}
             payment={order.payment}
             submitting={paying}
+            testCodes={testCodes}
             onSubmit={pay}
           />
         )}

@@ -279,3 +279,27 @@ func TestFlight_DebugResetFreesAllSeatsAndTellsHolders(t *testing.T) {
 	assertStatus(t, after, shared.SeatAvailable, "1A", "1B", "3C", "5D")
 	h.env.AssertExpectations(t)
 }
+
+// Query get-order-seats lists only the seats one order holds.
+func TestFlight_OrderSeatsQuery(t *testing.T) {
+	h := newFlightHarness(t)
+	orderSeats := func(orderID string) []string {
+		val, err := h.env.QueryWorkflow(shared.QueryOrderSeats, orderID)
+		require.NoError(t, err)
+		var seats []string
+		require.NoError(t, val.Get(&seats))
+		return seats
+	}
+	var o1, o2, nobody, afterBook []string
+	h.step(func() { h.hold("o1", "2B", "1A") })
+	h.step(func() { h.hold("o2", "3C") })
+	h.step(func() { o1, o2, nobody = orderSeats("o1"), orderSeats("o2"), orderSeats("nobody") })
+	h.step(func() { h.env.SignalWorkflow(shared.SignalBookSeats, shared.BookSeatsRequest{OrderID: "o1"}) })
+	h.step(func() { afterBook = orderSeats("o1") })
+	h.run()
+
+	assert.Equal(t, []string{"1A", "2B"}, o1)
+	assert.Equal(t, []string{"3C"}, o2)
+	assert.Empty(t, nobody)
+	assert.Empty(t, afterBook, "booked seats are no longer held")
+}

@@ -22,6 +22,12 @@ type Config struct {
 	PaymentFailureRate float64       // PAYMENT_FAILURE_RATE, 0..1
 	PaymentMinDelay    time.Duration // PAYMENT_MIN_DELAY
 	PaymentMaxDelay    time.Duration // PAYMENT_MAX_DELAY
+
+	// PaymentTestCodes turns on the magic payment codes 11111 / 00000 / 99999
+	// (always succeeds / always declined / times out). Off by default, so a
+	// normal run always goes through the real 15% simulation. Read by the
+	// worker (to honour the codes) and the REST server (to tell the UI).
+	PaymentTestCodes bool // PAYMENT_TEST_CODES=true
 }
 
 // DefaultConfig returns the settings used when no env vars are set.
@@ -73,6 +79,13 @@ func loadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("PAYMENT_FAILURE_RATE must be a number between 0 and 1, got %q", v)
 		}
 		cfg.PaymentFailureRate = rate
+	}
+	if v := getenv("PAYMENT_TEST_CODES"); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("PAYMENT_TEST_CODES must be true or false, got %q", v)
+		}
+		cfg.PaymentTestCodes = on
 	}
 
 	if cfg.HoldDuration <= 0 {

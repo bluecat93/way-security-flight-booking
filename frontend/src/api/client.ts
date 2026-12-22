@@ -77,6 +77,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
+  /** testPaymentCodes: whether the test codes 11111 / 00000 / 99999 are on. */
+  health: () => request<{ status: string; testPaymentCodes: boolean }>('GET', '/health'),
   listFlights: () => request<Flight[]>('GET', '/flights'),
   getFlightSeats: (flightId: string) => request<FlightSeatsView>('GET', `/flights/${encodeURIComponent(flightId)}/seats`),
   createOrder: (flightId: string) => request<OrderView>('POST', '/orders', { flightId }),

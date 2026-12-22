@@ -21,6 +21,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	assert.Equal(t, 0.15, cfg.PaymentFailureRate)
 	assert.Equal(t, "localhost:7233", cfg.TemporalAddress)
 	assert.Equal(t, "8080", cfg.APIPort)
+	assert.False(t, cfg.PaymentTestCodes, "test payment codes are off unless asked for")
 }
 
 func TestLoadConfig_Overrides(t *testing.T) {
@@ -31,6 +32,7 @@ func TestLoadConfig_Overrides(t *testing.T) {
 		"PAYMENT_FAILURE_RATE": "1",
 		"PAYMENT_MIN_DELAY":    "0s",
 		"PAYMENT_MAX_DELAY":    "10ms",
+		"PAYMENT_TEST_CODES":   "true",
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, "temporal:7233", cfg.TemporalAddress)
@@ -39,6 +41,7 @@ func TestLoadConfig_Overrides(t *testing.T) {
 	assert.Equal(t, 1.0, cfg.PaymentFailureRate)
 	assert.Equal(t, time.Duration(0), cfg.PaymentMinDelay)
 	assert.Equal(t, 10*time.Millisecond, cfg.PaymentMaxDelay)
+	assert.True(t, cfg.PaymentTestCodes)
 }
 
 func TestLoadConfig_InvalidValues(t *testing.T) {
@@ -53,6 +56,7 @@ func TestLoadConfig_InvalidValues(t *testing.T) {
 		"max delay below min": {"PAYMENT_MIN_DELAY": "2s", "PAYMENT_MAX_DELAY": "1s"},
 		"bad min delay":       {"PAYMENT_MIN_DELAY": "soon"},
 		"negative min delay":  {"PAYMENT_MIN_DELAY": "-1s"},
+		"test codes not bool": {"PAYMENT_TEST_CODES": "maybe"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -68,6 +72,7 @@ func TestOrderStatus_IsTerminal(t *testing.T) {
 	assert.False(t, OrderPaymentPending.IsTerminal())
 	assert.True(t, OrderConfirmed.IsTerminal())
 	assert.True(t, OrderExpired.IsTerminal())
+	assert.True(t, OrderFailed.IsTerminal())
 	assert.True(t, OrderCancelled.IsTerminal())
 }
 

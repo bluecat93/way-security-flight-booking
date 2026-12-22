@@ -50,6 +50,7 @@ type flightState struct {
 //   - Signal "release-seats" / "book-seats": fire-and-forget from an order.
 //   - Signal "reset-seats": debug tool, frees every seat (see reset).
 //   - Query "get-seats": read the current seat map.
+//   - Query "get-order-seats": the seats one order holds.
 func FlightWorkflow(ctx workflow.Context, input shared.FlightWorkflowInput) error {
 	logger := workflow.GetLogger(ctx)
 	state := newFlightState(input.Flight)
@@ -57,6 +58,13 @@ func FlightWorkflow(ctx workflow.Context, input shared.FlightWorkflowInput) erro
 	// Query: read-only. Must not change state or block.
 	if err := workflow.SetQueryHandler(ctx, shared.QueryGetSeats, func() (shared.FlightSeatsView, error) {
 		return state.view(), nil
+	}); err != nil {
+		return err
+	}
+
+	// Query: which seats one order holds here (see the HeldSeats activity).
+	if err := workflow.SetQueryHandler(ctx, shared.QueryOrderSeats, func(orderID string) ([]string, error) {
+		return state.heldBy(orderID), nil
 	}); err != nil {
 		return err
 	}
@@ -230,6 +238,17 @@ func (s *flightState) reset() []string {
 		seat.Status, seat.OrderID = shared.SeatAvailable, ""
 	}
 	return holders
+}
+
+// heldBy lists the seats the order holds, in display order.
+func (s *flightState) heldBy(orderID string) []string {
+	held := []string{}
+	for _, id := range s.order {
+		if seat := s.seats[id]; seat.Status == shared.SeatHeld && seat.OrderID == orderID {
+			held = append(held, id)
+		}
+	}
+	return held
 }
 
 // book turns every seat the order holds into a booked seat.

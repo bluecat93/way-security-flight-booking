@@ -14,28 +14,27 @@ const (
 
 // OrderStatus is the stage an order is in.
 //
-//	CREATED → SEATS_HELD ⇄ PAYMENT_PENDING → CONFIRMED
-//	   │           │
-//	   └───────────┴──→ EXPIRED
+//	CREATED → SEATS_HELD → PAYMENT_PENDING → CONFIRMED
+//	   │           │               │
+//	   └───────────┴──→ EXPIRED    └──→ FAILED (3 failed payment attempts)
 //
-// A payment round that fails 3 times goes back to SEATS_HELD (seats still
-// held, timer running again), so the user can pay again before it expires.
 // CANCELLED only happens through the debug "reset all flights" tool.
 type OrderStatus string
 
-// Possible order states. The last three are terminal (the order is finished).
+// Possible order states. The last four are terminal (the order is finished).
 const (
 	OrderCreated        OrderStatus = "CREATED"         // no seats yet, timer running
 	OrderSeatsHeld      OrderStatus = "SEATS_HELD"      // seats held, timer running
 	OrderPaymentPending OrderStatus = "PAYMENT_PENDING" // paying, timer paused
 	OrderConfirmed      OrderStatus = "CONFIRMED"       // terminal: paid and booked
 	OrderExpired        OrderStatus = "EXPIRED"         // terminal: seats released
+	OrderFailed         OrderStatus = "FAILED"          // terminal: 3 failed payment attempts, seats released
 	OrderCancelled      OrderStatus = "CANCELLED"       // terminal: cleared by a debug reset
 )
 
 // IsTerminal reports whether the order is finished and can no longer change.
 func (s OrderStatus) IsTerminal() bool {
-	return s == OrderConfirmed || s == OrderExpired || s == OrderCancelled
+	return s == OrderConfirmed || s == OrderExpired || s == OrderFailed || s == OrderCancelled
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +153,13 @@ type HoldSeatsActivityInput struct {
 	FlightID string   `json:"flightId"`
 	OrderID  string   `json:"orderId"`
 	SeatIDs  []string `json:"seatIds"`
+}
+
+// HeldSeatsInput is the input of the HeldSeats activity: which order on
+// which flight.
+type HeldSeatsInput struct {
+	FlightID string `json:"flightId"`
+	OrderID  string `json:"orderId"`
 }
 
 // ProcessPaymentInput is the input of one payment attempt.

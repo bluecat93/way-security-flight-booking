@@ -259,76 +259,52 @@ func TestOrder_PaymentFailsTwiceThenSucceeds(t *testing.T) {
 	assert.Equal(t, "attempt 2: payment declined", final.Payment.LastError)
 }
 
-// R5 + R8: three declines → the seats stay held, the paused timer carries
-// on from where it stopped, and the order later expires if nobody pays.
-func TestOrder_PaymentFailsThreeTimes_SeatsStayHeldAndTimerCarriesOn(t *testing.T) {
+// R5 + R8 (spec: "After 3 failures, order fails with indicative message"):
+// three declines → the order FAILS, the seats go back to the flight, and
+// the reason says what happened.
+func TestOrder_PaymentFailsThreeTimes_OrderFailsAndSeatsAreReleased(t *testing.T) {
 	h := newOrderHarness(t)
 	h.holdSeatsOK().Once()
 	h.payment().Return(errDeclined).Times(3)
-	h.expectFlightSignal(shared.SignalReleaseSeats).Once() // only at expiry
+	h.expectFlightSignal(shared.SignalReleaseSeats).Once()
 
-	var afterRound shared.OrderView
-	h.at(time.Minute, func() { h.setSeats("1A") })         // deadline: minute 16
-	h.at(2*time.Minute, func() { h.pay("00000") })         // 14 min left, paused
-	h.at(3*time.Minute, func() { afterRound = h.query() }) // round done (~2 s)
-	final := h.run()
-
-	assert.Equal(t, shared.OrderSeatsHeld, afterRound.Status)
-	assert.Equal(t, []string{"1A"}, afterRound.Seats)
-	assert.Equal(t, 3, afterRound.Payment.Attempts)
-	assert.Equal(t, "attempt 3: payment declined", afterRound.Payment.LastError)
-	assert.Empty(t, afterRound.FailureReason)
-	// 14 minutes were left when payment started; the round took 2 s
-	// (two 1-second pauses), and the timer carries on from 14 minutes.
-	assert.Equal(t, 16*time.Minute+2*time.Second, expiresAt(afterRound))
-
-	assert.Equal(t, shared.OrderExpired, final.Status)
-	assert.Equal(t, 16*time.Minute+2*time.Second, h.elapsed())
-}
-
-// After a failed round the user can pay again; attempts start from zero.
-func TestOrder_PaymentFailsThreeTimes_ThenSecondRoundSucceeds(t *testing.T) {
-	h := newOrderHarness(t)
-	h.holdSeatsOK().Once()
-	h.payment().Return(errDeclined).Times(3)
-	h.payment().Return(nil).Once()
-	h.expectFlightSignal(shared.SignalBookSeats).Once()
-	h.confirmationOK()
-
-	var second *updateResult
 	h.at(time.Minute, func() { h.setSeats("1A") })
 	h.at(2*time.Minute, func() { h.pay("00000") })
-	h.at(3*time.Minute, func() { second = h.pay("12345") })
 	final := h.run()
 
-	require.True(t, second.completed)
-	assert.NoError(t, second.err)
-	assert.Equal(t, shared.OrderConfirmed, final.Status)
-	assert.Equal(t, 1, final.Payment.Attempts, "a new round starts from zero")
-	assert.Empty(t, final.Payment.LastError)
+	assert.Equal(t, shared.OrderFailed, final.Status)
+	assert.Equal(t, 3, final.Payment.Attempts)
+	assert.Equal(t, "attempt 3: payment declined", final.Payment.LastError)
+	assert.Equal(t,
+		"Payment failed after 3 attempts (attempt 3: payment declined). Your seats have been released. Please start a new booking.",
+		final.FailureReason)
+	assert.Nil(t, final.HoldExpiresAt)
+	// It ends right after the 3rd attempt (two 1-second pauses), not at the
+	// 15-minute hold expiry.
+	assert.Equal(t, 2*time.Minute+2*time.Second, h.elapsed())
 }
 
-// R4 + D8: an attempt that times out counts as a failed attempt.
-func TestOrder_PaymentTimeoutsCountAsFailures(t *testing.T) {
+// R4 + D8: an attempt that times out counts as a failed attempt, and three
+// timeouts fail the order with a message that says so.
+func TestOrder_PaymentTimeoutsThreeTimes_OrderFails(t *testing.T) {
 	h := newOrderHarness(t)
 	h.holdSeatsOK().Once()
 	h.payment().Return(temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil)).Times(3)
 	h.expectFlightSignal(shared.SignalReleaseSeats).Once()
 
-	var afterRound shared.OrderView
 	h.at(time.Minute, func() { h.setSeats("1A") })
 	h.at(2*time.Minute, func() { h.pay("99999") })
-	h.at(3*time.Minute, func() { afterRound = h.query() })
 	final := h.run()
 
-	assert.Equal(t, shared.OrderSeatsHeld, afterRound.Status)
-	assert.Equal(t, 3, afterRound.Payment.Attempts)
-	assert.Equal(t, "attempt 3: no response within 10 seconds", afterRound.Payment.LastError)
-	assert.Equal(t, shared.OrderExpired, final.Status)
+	assert.Equal(t, shared.OrderFailed, final.Status)
+	assert.Equal(t, 3, final.Payment.Attempts)
+	assert.Equal(t, "attempt 3: no response within 10 seconds", final.Payment.LastError)
+	assert.Contains(t, final.FailureReason, "no response within 10 seconds")
 }
 
-// The payment activity is configured with the spec's 10-second limit and no
-// automatic retries (our loop does the retrying).
+// The payment activity is configured with the spec's 10-second limit (from
+// the moment it is queued, and from the moment it starts) and no automatic
+// retries (our loop does the retrying).
 func TestOrder_PaymentActivityOptions(t *testing.T) {
 	h := newOrderHarness(t)
 	h.holdSeatsOK().Once()
@@ -350,6 +326,7 @@ func TestOrder_PaymentActivityOptions(t *testing.T) {
 	h.run()
 
 	assert.Equal(t, 10*time.Second, info.StartToCloseTimeout)
+	assert.Equal(t, 10*time.Second, info.ScheduleToCloseTimeout, "queue time counts too")
 	assert.Equal(t, shared.ProcessPaymentInput{OrderID: orderID, Code: "12345", Attempt: 1}, input)
 }
 
@@ -456,4 +433,60 @@ func TestOrder_ClearedByDebugReset_DuringPayment(t *testing.T) {
 
 	assert.Equal(t, shared.OrderCancelled, final.Status)
 	assert.Equal(t, 1, final.Payment.Attempts, "no more attempts after the reset")
+}
+
+// If HoldSeats fails in an unclear way (not "seat taken"), the order asks
+// the flight what it really holds. Here the flight did hold the seats (only
+// the answer was lost), so the change counts as done.
+func TestOrder_HoldSeatsAnswerLost_FlightHasTheSeats_ChangeAccepted(t *testing.T) {
+	h := newOrderHarness(t)
+	lost := temporal.NewApplicationErrorWithOptions("answer lost", "Lost", temporal.ApplicationErrorOptions{NonRetryable: true})
+	h.env.OnActivity(acts.HoldSeats, mock.Anything, mock.Anything).Return(lost).Once()
+	h.env.OnActivity(acts.HeldSeats, mock.Anything, shared.HeldSeatsInput{FlightID: "FB101", OrderID: orderID}).
+		Return([]string{"1B", "1A"}, nil).Once()
+	h.expectFlightSignal(shared.SignalReleaseSeats).Once()
+
+	var res *updateResult
+	h.at(time.Minute, func() { res = h.setSeats("1A", "1B") })
+	final := h.run()
+
+	require.True(t, res.completed)
+	assert.NoError(t, res.err)
+	assert.Equal(t, []string{"1A", "1B"}, final.Seats)
+	assert.Equal(t, 16*time.Minute, h.elapsed(), "the timer restarted at minute 1")
+}
+
+// Same unclear failure, but the flight does not hold the new seats: the
+// user gets an error and the order keeps its old seats, like the flight.
+func TestOrder_HoldSeatsAnswerLost_FlightDoesNotHaveThem_OrderUnchanged(t *testing.T) {
+	h := newOrderHarness(t)
+	lost := temporal.NewApplicationErrorWithOptions("answer lost", "Lost", temporal.ApplicationErrorOptions{NonRetryable: true})
+	h.holdSeatsOK().Once()
+	h.env.OnActivity(acts.HoldSeats, mock.Anything, mock.Anything).Return(lost).Once()
+	h.env.OnActivity(acts.HeldSeats, mock.Anything, mock.Anything).Return([]string{"1A"}, nil).Once()
+	h.expectFlightSignal(shared.SignalReleaseSeats).Once()
+
+	var res *updateResult
+	h.at(time.Minute, func() { h.setSeats("1A") })
+	h.at(2*time.Minute, func() { res = h.setSeats("2A") })
+	final := h.run()
+
+	require.True(t, res.completed)
+	assert.Error(t, res.err)
+	assert.Equal(t, []string{"1A"}, final.Seats)
+	assert.Equal(t, 16*time.Minute, h.elapsed(), "the timer was not restarted")
+}
+
+// A failed release signal is tried again, so seats aren't left held forever.
+func TestOrder_ReleaseSignalIsRetried(t *testing.T) {
+	h := newOrderHarness(t)
+	h.holdSeatsOK().Once()
+	h.expectFlightSignal(shared.SignalReleaseSeats).Return(fmt.Errorf("flight busy")).Once()
+	h.expectFlightSignal(shared.SignalReleaseSeats).Return(nil).Once()
+
+	h.at(time.Minute, func() { h.setSeats("1A") })
+	final := h.run()
+
+	assert.Equal(t, shared.OrderExpired, final.Status)
+	assert.Equal(t, 16*time.Minute+time.Second, h.elapsed(), "one 1-second pause before the second try")
 }

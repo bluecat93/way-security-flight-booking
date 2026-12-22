@@ -3,8 +3,8 @@
 Home assignment for **Way Security**. A user picks a flight, chooses seats, and pays with a 5-digit
 code. Seats are held for 15 minutes (the timer restarts on every seat change) and released
 automatically if the user doesn't pay. Payment is checked within 10 seconds, fails 15% of the time
-at random, and is tried 3 times. If all 3 fail, the user sees a clear message, keeps the seats and
-the remaining time, and can pay again. The page shows a live countdown and the order status.
+at random, and is tried 3 times. If all 3 fail, the order fails with a clear message and the seats
+are released. The page shows a live countdown and the order status.
 
 Everything that happens to an order is driven by **one Temporal workflow per order**. Seat
 inventory is a **second kind of workflow, one per flight**, so two people can never get the same seat.
@@ -27,8 +27,8 @@ flowchart LR
 
 - **OrderWorkflow** (`order-<uuid>`) owns one order from start to end: seats, the hold timer,
   payment attempts and the result. Status: `CREATED → SEATS_HELD → PAYMENT_PENDING → CONFIRMED`,
-  or it ends as `EXPIRED`. A payment round that fails 3 times goes back to `SEATS_HELD`.
-  (`CANCELLED` only comes from the debug reset below.)
+  or it ends as `EXPIRED` (timer ran out) or `FAILED` (3 failed payment attempts); both release the
+  seats. (`CANCELLED` only comes from the debug reset below.)
 - **FlightWorkflow** (`flight-FB101`, …) owns that flight's 60 seats. Temporal runs one handler
   at a time per workflow, so seat changes on a flight never overlap: no locks, no database.
 - The **REST server** has no state of its own. It starts workflows, reads them with Queries and
@@ -74,8 +74,8 @@ Four terminals, from the repository root:
 | # | Terminal | Command |
 |---|---|---|
 | 1 | Temporal server | `temporal server start-dev --db-filename temporal.db` |
-| 2 | Worker | `cd backend; go run ./cmd/worker` |
-| 3 | REST server | `cd backend; go run ./cmd/server` |
+| 2 | Worker | `cd backend; $env:PAYMENT_TEST_CODES='true'; go run ./cmd/worker` |
+| 3 | REST server | `cd backend; $env:PAYMENT_TEST_CODES='true'; go run ./cmd/server` |
 | 4 | Web app | `cd frontend; npm run dev` |
 
 | What | URL |
@@ -90,6 +90,9 @@ everything in memory, and restarting it resets all orders and seats. To start fr
 and delete `temporal.db`. After restarting Temporal, restart the REST server too: it creates the
 flight workflows when it starts.
 
+`PAYMENT_TEST_CODES=true` turns on the test payment codes below, for demos and tests. Leave it out
+and every code goes through the normal 15% simulation (and the page doesn't mention test codes).
+
 ### Settings (environment variables)
 
 | Variable | Default | Used by | Meaning |
@@ -99,18 +102,19 @@ flight workflows when it starts.
 | `PAYMENT_MIN_DELAY` / `PAYMENT_MAX_DELAY` | `500ms` / `3s` | worker | Simulated payment processing time |
 | `TEMPORAL_ADDRESS` | `localhost:7233` | both | Temporal server |
 | `API_PORT` | `8080` | server | REST port |
+| `PAYMENT_TEST_CODES` | `false` | worker + server | Turns on the test payment codes below (the server only uses it to tell the web app) |
 
 ```powershell
 $env:HOLD_DURATION='2m'; go run ./cmd/server
 ```
 
-### Test payment codes
+### Test payment codes (only with `PAYMENT_TEST_CODES=true`)
 
 | Code | Behaviour |
 |---|---|
 | `11111` | Always succeeds |
-| `00000` | Always declined → 3 attempts → failure message, seats still held, you can pay again |
-| `99999` | Never answers → each attempt times out at 10 s → fails after ~32 s |
+| `00000` | Always declined → 3 attempts → order `FAILED` with a message, seats released |
+| `99999` | Never answers → each attempt times out at 10 s → order `FAILED` after ~32 s |
 | any other 5 digits | Real simulation: 15% declined, random delay |
 
 ### Debug tool: reset all bookings
@@ -125,12 +129,12 @@ to every order that was holding seats, and those orders end as `CANCELLED` with 
 
 | What | Command | Needs the stack running? |
 |---|---|---|
-| Go unit tests (61) | `cd backend; go test ./...` | No |
-| Frontend tests (23) | `cd frontend; npm test` | No |
+| Go unit tests (72) | `cd backend; go test ./...` | No |
+| Frontend tests (35) | `cd frontend; npm test` | No |
 | Frontend build + lint | `npm run build; npm run lint` | No |
-| API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, server with `HOLD_DURATION=20s` |
-| API smoke script (22 checks) | `pwsh scripts/smoke-test.ps1` | Yes, server with `HOLD_DURATION=30s` |
-| Durability (kill the worker mid-order) | `pwsh scripts/durability-test.ps1` | Yes, but **stop your own worker first**: the script runs its own |
+| API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `PAYMENT_TEST_CODES=true`, server with `HOLD_DURATION=20s` |
+| API smoke script (24 checks) | `pwsh scripts/smoke-test.ps1` | Yes, worker + server with `PAYMENT_TEST_CODES=true`, server with `HOLD_DURATION=30s` |
+| Durability (kill the worker mid-order) | `pwsh scripts/durability-test.ps1` | Yes, server with `HOLD_DURATION=20s`, but **stop your own worker first**: the script runs its own (with test codes on) |
 
 The workflow unit tests use Temporal's test environment, which skips time: a 15-minute hold is
 tested in milliseconds. Results of the last full run, including the manual browser checklist,
@@ -149,12 +153,12 @@ are in [QA.md](QA.md).
 | D7 | "3 retries" = 3 attempts with the same code, written as a loop in the workflow (each activity call has `MaximumAttempts: 1`) | So the UI can show "attempt 2 of 3" live. A Temporal RetryPolicy with 3 attempts would also work but hides the progress |
 | D8 | A timed-out attempt counts as a failed attempt | The spec says the code is checked within 10 seconds |
 | D9 | A code that isn't exactly 5 digits is rejected at once and doesn't use an attempt | It's an input error, not a payment failure |
-| D10 | After 3 failed payment attempts the order goes back to `SEATS_HELD`: seats stay held, the paused timer carries on, the user can pay again. Only expiry releases the seats and ends the order unpaid | The user shouldn't lose their seats or start over because of a random failure; the hold timer still limits how long seats can be blocked |
+| D10 | After 3 failed payment attempts the order ends as `FAILED`: the seats are released and the server sets an indicative `failureReason` (which attempt failed and why) that the page shows | The spec says "After 3 failures, order fails with indicative message". Releasing at once frees the seats for others |
 | D11 | "Real-time" = the browser polls (order 1 s, seats 2 s) | Simplest thing that works; push is future work |
 | D12 | No database, no login, no real payment provider | Out of scope; Temporal holds all state |
 | D13 | Vite + React + TypeScript, hand-built seat map, plain CSS | Seat status comes from our backend; a seat-map library would fight that. Fewer dependencies to explain |
 | D14 | Go standard library `net/http` for REST | Go 1.22 routing is enough; nothing extra to learn or explain |
-| D15 | Test hooks: env vars and magic payment codes | Expiry, failure and timeout can be shown in seconds instead of minutes |
+| D15 | Test hooks: env vars and magic payment codes, the codes only when `PAYMENT_TEST_CODES=true` | Expiry, failure and timeout can be shown in seconds instead of minutes, while a normal run always uses the real 15% simulation |
 
 Full reasoning: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 2.
 
@@ -168,10 +172,10 @@ The spec leaves some points open. What I chose:
 - **What happens to the timer during payment?** It pauses. Seats can't be changed while paying.
 - **"Retries"**: 3 attempts in total with the same code, 1 second apart.
 - **Does a timeout count as a failure?** Yes, each attempt has a 10-second limit.
-- **What happens after the last failure?** The spec says "order fails with indicative message".
-  I read that as the payment step failing, not the whole booking: the user sees why it failed,
-  keeps the seats, and the timer continues from where it paused, so they can try again (e.g. a
-  different code). If they don't pay before the timer runs out, the order expires as usual.
+- **What happens after the last failure?** As the spec says: the order fails (`FAILED`) with an
+  indicative message, built on the server, e.g. "Payment failed after 3 attempts (attempt 3:
+  payment declined). Your seats have been released. Please start a new booking." The seats go
+  back to the flight.
 - **Invalid code format**: rejected right away (HTTP 400) and doesn't use an attempt.
 - **Seat requests are all-or-nothing**: if any requested seat is taken, nothing changes, and the
   error says which seats were taken.
@@ -184,10 +188,10 @@ The spec leaves some points open. What I chose:
 | Activity | `activities/` | The parts that talk to the outside world or may fail: holding seats, payment, confirmation |
 | Entity workflow | `FlightWorkflow` | A long-running workflow that *is* a flight's seat inventory |
 | Update (+ validator) | `set-seats`, `submit-payment` on the order; `hold-seats` on the flight | A change that returns an answer. The validator rejects bad requests before anything is recorded in history |
-| Query | `get-order`, `get-seats` | Read-only view of a workflow's state, used by the REST API |
+| Query | `get-order`, `get-seats`, `get-order-seats` | Read-only view of a workflow's state, used by the REST API (and by the `HeldSeats` activity to double-check a hold) |
 | Signal | `release-seats`, `book-seats`, `reset-seats`, `order-cleared` | One-way messages: order → flight (`workflow.SignalExternalWorkflow`), and the debug reset (REST → flight → orders) |
 | Durable timer | `workflow.AwaitWithTimeout` in `waitForPaymentOrExpiry` | The hold timer; restarted on seat change, stored in the Temporal server |
-| Activity timeout | `StartToCloseTimeout: 10s` on `ProcessPayment` | The 10-second payment limit |
+| Activity timeout | `ScheduleToCloseTimeout` and `StartToCloseTimeout`, both 10 s, on `ProcessPayment` | The 10-second payment limit, counted from when the attempt is queued (so waiting for a free worker counts too) |
 | Retry policy | `MaximumAttempts: 1` for payment (the loop does the retries), `3` for HoldSeats, `NonRetryableErrorTypes` for business errors | Retry real glitches, never retry "seat taken" or "declined" |
 | Workflow ID reuse | `USE_EXISTING` conflict policy in `api/startup.go` | The REST server can start the flight workflows on every launch without duplicates |
 | Time-skipping tests | `testsuite` in `*_workflow_test.go` | Tests a 15-minute hold in milliseconds |
@@ -205,6 +209,12 @@ The spec leaves some points open. What I chose:
   flight with thousands of changes would need it to keep its history small.
 - If the worker is down, reading an order waits ~10 s and then returns a friendly error; the UI
   recovers once the worker is back.
+- Signals between workflows (release, book) are tried 3 times. If the flight workflow is gone for
+  longer than that, seats stay in their old state; a per-seat expiry inside `FlightWorkflow`
+  would be the safety net (future work).
+- Debug reset only: a reset that lands in the instant between a successful payment and the flight
+  booking the seats can leave that order `CONFIRMED` with no booked seats. It's a debug tool, so
+  this isn't handled.
 - The Temporal dev server stores its data in one local SQLite file (`temporal.db`). That's fine for
   a demo; production would run Temporal on PostgreSQL, MySQL or Cassandra.
 
@@ -225,13 +235,13 @@ The spec leaves some points open. What I chose:
 ## Demo script (~5 minutes)
 
 1. Show the architecture diagram above and the two workflows in the Temporal UI (http://localhost:8233).
-2. Start the server with `HOLD_DURATION=2m`. Book FB101 in two browser windows (one normal, one
+2. Start the worker and server with `PAYMENT_TEST_CODES=true`, and the server with `HOLD_DURATION=2m`. Book FB101 in two browser windows (one normal, one
    private) and try the same seat → the second gets "just got taken by someone else".
 3. Change seats → the timer restarts. Open the order in the Temporal UI and show the history
    (updates, activities, timer).
-4. Pay with `00000` → "Attempt 1 of 3 … 2 … 3", then a clear failure message; the seats are still
-   held and the timer continues. Pay again with `11111` → confirmed.
-   Start again and pay with a normal code → confirmation with a booking reference.
+4. Pay with `00000` → "Attempt 1 of 3 … 2 … 3", then the order fails with a clear message and the
+   seats are released. Start again and pay with `11111` (or a normal code) → confirmation with a
+   booking reference.
 5. Hold seats, kill the worker (Ctrl+C in its terminal), wait, start it again → the order carries on
    (or expires on time if you waited past the hold). This is why Temporal: the state lives in
    the Temporal server, not in the worker.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,10 +30,9 @@ type orderState struct {
 	deadline     time.Time     // when the seat hold expires (while the timer runs)
 	holdDuration time.Duration // 15 minutes unless overridden for testing
 	paymentCode  string
-	pausedLeft   time.Duration // hold time left when payment started (timer paused)
-	busy         bool          // a seat change (HoldSeats activity) is in progress
-	seatsChanged bool          // set by set-seats; tells the main loop to restart the timer
-	cleared      bool          // a debug reset freed this order's seats; the order must end
+	busy         bool // a seat change (HoldSeats activity) is in progress
+	seatsChanged bool // set by set-seats; tells the main loop to restart the timer
+	cleared      bool // a debug reset freed this order's seats; the order must end
 }
 
 // OrderWorkflow runs one booking from start to finish. It is the "workflow
@@ -42,9 +42,8 @@ type orderState struct {
 //     Every successful change restarts the 15-minute timer.
 //  2. If the timer runs out, the seats are released and the order EXPIRES.
 //  3. Payment (Update "submit-payment"): up to 3 attempts, each limited to
-//     10 seconds. Success → seats booked, CONFIRMED. 3 failures → back to
-//     SEATS_HELD: the seats stay held, the paused timer carries on, and
-//     the user can pay again (or the hold expires as in step 2).
+//     10 seconds. Success → seats booked, CONFIRMED. 3 failures → the order
+//     FAILS: the seats are released and the user sees why.
 //
 // The user's browser follows progress through the Query "get-order".
 // See PROJECT_PLAN.md, Section 5.2.
@@ -57,32 +56,27 @@ func OrderWorkflow(ctx workflow.Context, input shared.OrderWorkflowInput) (share
 	}
 	logger.Info("Order started", "orderId", input.OrderID, "flightId", input.FlightID, "holdDuration", o.holdDuration)
 
-	for {
-		// ---- Phase 1: seat selection, with a timer that resets on every change.
-		if err := o.waitForPaymentOrExpiry(ctx); err != nil {
-			return o.snapshot(), err
-		}
-		if o.cleared {
-			o.cancelByReset(ctx)
-			break
-		}
-		if o.view.Status == shared.OrderExpired {
-			o.releaseSeats(ctx) // give the seats back to the flight
-			break
-		}
+	// ---- Phase 1: seat selection, with a timer that resets on every change.
+	if err := o.waitForPaymentOrExpiry(ctx); err != nil {
+		return o.snapshot(), err
+	}
+	switch {
+	case o.cleared:
+		o.cancelByReset(ctx)
+	case o.view.Status == shared.OrderExpired:
+		o.releaseSeats(ctx) // give the seats back to the flight
 
-		// ---- Phase 2: payment (the user submitted a code in time).
+	// ---- Phase 2: payment (the user submitted a code in time).
+	default:
 		paid := o.pay(ctx)
-		if o.cleared { // a debug reset happened while paying
+		switch {
+		case o.cleared: // a debug reset happened while paying
 			o.cancelByReset(ctx)
-			break
-		}
-		if paid {
+		case paid:
 			o.confirm(ctx)
-			break
+		default:
+			o.failPayment(ctx) // 3 failed attempts: the order fails
 		}
-		// 3 failed attempts: the order goes back to SEATS_HELD with the
-		// timer running again (see pay), and we wait for the next try.
 	}
 
 	// Let any update that is still running finish before the workflow
@@ -193,7 +187,12 @@ func (o *orderState) handleSetSeats(ctx workflow.Context, req shared.SetSeatsReq
 		OrderID:  o.view.OrderID,
 		SeatIDs:  req.SeatIDs,
 	}).Get(ctx, nil)
-	if err != nil {
+	// "Seat taken" or "invalid seat" means the flight changed nothing. Any
+	// other failure (e.g. a timeout) is unclear: the flight may have applied
+	// the hold even though the answer never came back. Then we ask the
+	// flight what it really holds for us, so the order and the flight never
+	// disagree about the seats.
+	if err != nil && (isSeatError(err) || !o.flightHolds(actCtx, req.SeatIDs)) {
 		return shared.OrderView{}, holdSeatsError(err)
 	}
 
@@ -208,6 +207,26 @@ func (o *orderState) handleSetSeats(ctx workflow.Context, req shared.SetSeatsReq
 	o.restartTimer(ctx) // requirement: timer refreshes on seat updates
 	o.seatsChanged = true
 	return o.snapshot(), nil
+}
+
+// flightHolds asks the flight whether it holds exactly these seats for this
+// order. If that question fails too, the answer is "no".
+func (o *orderState) flightHolds(ctx workflow.Context, seatIDs []string) bool {
+	var held []string
+	err := workflow.ExecuteActivity(ctx, acts.HeldSeats, shared.HeldSeatsInput{
+		FlightID: o.view.FlightID,
+		OrderID:  o.view.OrderID,
+	}).Get(ctx, &held)
+	if err != nil || len(held) != len(seatIDs) {
+		return false
+	}
+	for _, id := range seatIDs {
+		if !slices.Contains(held, id) {
+			return false
+		}
+	}
+	workflow.GetLogger(ctx).Info("Hold seats answer was lost, but the flight holds the seats", "orderId", o.view.OrderID)
+	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -234,11 +253,8 @@ func (o *orderState) validateSubmitPayment(_ workflow.Context, req shared.Submit
 func (o *orderState) handleSubmitPayment(ctx workflow.Context, req shared.SubmitPaymentRequest) (shared.OrderView, error) {
 	o.paymentCode = req.Code
 	o.view.Status = shared.OrderPaymentPending
-	o.view.Payment.Attempts = 0 // a new round of up to 3 attempts
-	o.view.Payment.LastError = ""
-	// Decision D6: the timer is paused during payment. Remember how much
-	// time was left, so it can carry on from there if the payment fails.
-	o.pausedLeft = max(0, o.deadline.Sub(workflow.Now(ctx)))
+	// Decision D6: the timer stops once payment starts. Payment then ends
+	// the order either way (CONFIRMED or FAILED), so it never restarts.
 	o.view.HoldExpiresAt = nil
 	o.touch(ctx)
 	return o.snapshot(), nil
@@ -301,9 +317,6 @@ func (o *orderState) waitForPaymentOrExpiry(ctx workflow.Context) error {
 
 // pay runs up to 3 payment attempts and reports whether one succeeded.
 // Each attempt is one ProcessPayment activity limited to 10 seconds.
-// If all 3 fail, the order goes back to SEATS_HELD: the seats stay held and
-// the hold timer carries on with the time that was left, so the user can
-// try again with the same or another code.
 //
 // Why a loop here instead of Temporal's built-in retry policy (decision D7):
 // after each failed attempt we update the order's state, so the browser can
@@ -312,8 +325,12 @@ func (o *orderState) waitForPaymentOrExpiry(ctx workflow.Context) error {
 func (o *orderState) pay(ctx workflow.Context) bool {
 	logger := workflow.GetLogger(ctx)
 	actCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		// Spec: "System checks code within 10 seconds".
-		StartToCloseTimeout: shared.PaymentAttemptTimeout,
+		// Spec: "System checks code within 10 seconds". ScheduleToClose
+		// counts from the moment the attempt is queued, so time spent
+		// waiting for a free worker is inside the 10 seconds too.
+		// StartToClose counts from when a worker picks it up.
+		ScheduleToCloseTimeout: shared.PaymentAttemptTimeout,
+		StartToCloseTimeout:    shared.PaymentAttemptTimeout,
 		// One try per activity call: our loop below does the retrying.
 		RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1},
 	})
@@ -344,13 +361,21 @@ func (o *orderState) pay(ctx workflow.Context) bool {
 		}
 	}
 
-	logger.Info("Payment failed 3 times, seats still held", "orderId", o.view.OrderID)
-	o.view.Status = shared.OrderSeatsHeld
-	o.deadline = workflow.Now(ctx).Add(o.pausedLeft) // the timer carries on
-	expires := o.deadline
-	o.view.HoldExpiresAt = &expires
-	o.touch(ctx)
 	return false
+}
+
+// failPayment ends the order after 3 failed payment attempts, as the spec
+// says: "After 3 failures, order fails with indicative message". The seats
+// go back to the flight so other people can book them.
+func (o *orderState) failPayment(ctx workflow.Context) {
+	o.view.Status = shared.OrderFailed
+	o.view.HoldExpiresAt = nil
+	o.view.FailureReason = fmt.Sprintf(
+		"Payment failed after %d attempts (%s). Your seats have been released. Please start a new booking.",
+		shared.MaxPaymentAttempts, o.view.Payment.LastError)
+	o.touch(ctx)
+	workflow.GetLogger(ctx).Info("Order failed: payment failed 3 times", "orderId", o.view.OrderID)
+	o.releaseSeats(ctx)
 }
 
 // confirm books the seats, sends the confirmation and marks the order done.
@@ -358,8 +383,7 @@ func (o *orderState) confirm(ctx workflow.Context) {
 	logger := workflow.GetLogger(ctx)
 
 	// Signal the flight: these held seats are now booked for good.
-	if err := workflow.SignalExternalWorkflow(ctx, shared.FlightWorkflowID(o.view.FlightID), "",
-		shared.SignalBookSeats, shared.BookSeatsRequest{OrderID: o.view.OrderID}).Get(ctx, nil); err != nil {
+	if err := o.signalFlight(ctx, shared.SignalBookSeats, shared.BookSeatsRequest{OrderID: o.view.OrderID}); err != nil {
 		logger.Error("Could not mark seats as booked", "orderId", o.view.OrderID, "error", err)
 	}
 
@@ -398,11 +422,31 @@ func (o *orderState) releaseSeats(ctx workflow.Context) {
 	if len(o.view.Seats) == 0 {
 		return // nothing was ever held
 	}
-	if err := workflow.SignalExternalWorkflow(ctx, shared.FlightWorkflowID(o.view.FlightID), "",
-		shared.SignalReleaseSeats, shared.ReleaseSeatsRequest{OrderID: o.view.OrderID}).Get(ctx, nil); err != nil {
+	if err := o.signalFlight(ctx, shared.SignalReleaseSeats, shared.ReleaseSeatsRequest{OrderID: o.view.OrderID}); err != nil {
 		workflow.GetLogger(ctx).Error("Could not release seats", "orderId", o.view.OrderID, "error", err)
 	}
 }
+
+// signalFlight sends a signal to this order's flight. A lost release or
+// book signal would leave seats in the wrong state for good, so it tries up
+// to 3 times, 1 second apart, before giving up (and logging an error).
+func (o *orderState) signalFlight(ctx workflow.Context, name string, arg any) error {
+	var err error
+	for try := 1; try <= flightSignalAttempts; try++ {
+		err = workflow.SignalExternalWorkflow(ctx, shared.FlightWorkflowID(o.view.FlightID), "", name, arg).Get(ctx, nil)
+		if err == nil {
+			return nil
+		}
+		workflow.GetLogger(ctx).Warn("Signal to flight failed", "signal", name, "try", try, "error", err)
+		if try < flightSignalAttempts {
+			_ = workflow.Sleep(ctx, time.Second)
+		}
+	}
+	return err
+}
+
+// flightSignalAttempts is how many times signalFlight tries.
+const flightSignalAttempts = 3
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -427,6 +471,14 @@ func (o *orderState) snapshot() shared.OrderView {
 		v.HoldExpiresAt = &t
 	}
 	return v
+}
+
+// isSeatError reports whether HoldSeats failed with a clear "no": seat taken
+// or invalid seat. Then the flight changed nothing.
+func isSeatError(err error) bool {
+	var appErr *temporal.ApplicationError
+	return errors.As(err, &appErr) &&
+		(appErr.Type() == shared.ErrSeatUnavailable || appErr.Type() == shared.ErrInvalidSeat)
 }
 
 // holdSeatsError passes "seat taken" / "invalid seat" through to the caller

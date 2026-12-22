@@ -48,15 +48,32 @@ func pay(code string) shared.ProcessPaymentInput {
 
 func TestProcessPayment_MagicCodes(t *testing.T) {
 	// Even with a 100% failure rate, 11111 succeeds.
-	a := &Activities{Payment: PaymentConfig{FailureRate: 1}, random: fixed(0)}
+	a := &Activities{Payment: PaymentConfig{FailureRate: 1, TestCodes: true}, random: fixed(0)}
 	_, err := newEnv(a).ExecuteActivity(a.ProcessPayment, pay(CodeAlwaysSucceeds))
 	assert.NoError(t, err)
 
 	// Even with a 0% failure rate, 00000 is declined.
-	a = &Activities{Payment: PaymentConfig{FailureRate: 0}, random: fixed(0.99)}
+	a = &Activities{Payment: PaymentConfig{FailureRate: 0, TestCodes: true}, random: fixed(0.99)}
 	_, err = newEnv(a).ExecuteActivity(a.ProcessPayment, pay(CodeAlwaysDeclined))
 	require.Error(t, err)
 	assert.Equal(t, shared.ErrPaymentDeclined, errType(err))
+}
+
+// With test codes off (the default), the magic codes are ordinary codes:
+// 11111 can be declined and 00000 can succeed, like any other code.
+func TestProcessPayment_MagicCodesOffByDefault(t *testing.T) {
+	a := &Activities{Payment: PaymentConfig{FailureRate: 0.15, MaxDelay: time.Millisecond}, random: fixed(0.10)}
+	_, err := newEnv(a).ExecuteActivity(a.ProcessPayment, pay(CodeAlwaysSucceeds))
+	assert.Equal(t, shared.ErrPaymentDeclined, errType(err), "11111 follows the 15% simulation")
+
+	a = &Activities{Payment: PaymentConfig{FailureRate: 0.15, MaxDelay: time.Millisecond}, random: fixed(0.50)}
+	_, err = newEnv(a).ExecuteActivity(a.ProcessPayment, pay(CodeAlwaysDeclined))
+	assert.NoError(t, err, "00000 follows the 15% simulation")
+
+	start := time.Now()
+	_, err = newEnv(a).ExecuteActivity(a.ProcessPayment, pay(CodeAlwaysTimesOut))
+	assert.NoError(t, err, "99999 doesn't hang")
+	assert.Less(t, time.Since(start), time.Second)
 }
 
 func TestProcessPayment_FailureRate(t *testing.T) {
@@ -105,7 +122,9 @@ func TestProcessPayment_DelayStaysInRange(t *testing.T) {
 }
 
 func TestProcessPayment_SlowCodeHangsThenFails(t *testing.T) {
-	a := &Activities{Payment: fastPayment}
+	cfg := fastPayment
+	cfg.TestCodes = true
+	a := &Activities{Payment: cfg}
 	_, err := newEnv(a).ExecuteActivity(a.ProcessPayment, pay(CodeAlwaysTimesOut))
 	assert.Error(t, err)
 }
@@ -178,6 +197,24 @@ func TestHoldSeats_OtherErrorsStayRetryable(t *testing.T) {
 	if errors.As(err, &appErr) {
 		assert.False(t, appErr.NonRetryable())
 	}
+}
+
+// HeldSeats asks the flight (Query get-order-seats) which seats the order holds.
+func TestHeldSeats(t *testing.T) {
+	value := &mocks.Value{}
+	value.On("Get", mock.Anything).Run(func(args mock.Arguments) {
+		*args.Get(0).(*[]string) = []string{"1A", "1B"}
+	}).Return(nil)
+	c := &mocks.Client{}
+	c.On("QueryWorkflow", mock.Anything, "flight-FB101", "", shared.QueryOrderSeats, "o1").Return(value, nil).Once()
+	t.Cleanup(func() { c.AssertExpectations(t) })
+
+	a := &Activities{Client: c}
+	res, err := newEnv(a).ExecuteActivity(a.HeldSeats, shared.HeldSeatsInput{FlightID: "FB101", OrderID: "o1"})
+	require.NoError(t, err)
+	var seats []string
+	require.NoError(t, res.Get(&seats))
+	assert.Equal(t, []string{"1A", "1B"}, seats)
 }
 
 // ---------------------------------------------------------------- confirmation
