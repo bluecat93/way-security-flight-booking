@@ -1,6 +1,8 @@
 package shared
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -79,4 +81,64 @@ func TestOrderStatus_IsTerminal(t *testing.T) {
 func TestWorkflowIDs(t *testing.T) {
 	assert.Equal(t, "flight-FB101", FlightWorkflowID("FB101"))
 	assert.Equal(t, "order-abc", OrderWorkflowID("abc"))
+}
+
+// writeFile puts content in a temp file and returns its path.
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func TestReadConfigFile(t *testing.T) {
+	path := writeFile(t, `{"_comment": "ignored", "HOLD_DURATION": "2m", "PAYMENT_TEST_CODES": "true"}`)
+	values, err := readConfigFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"HOLD_DURATION": "2m", "PAYMENT_TEST_CODES": "true"}, values)
+}
+
+func TestReadConfigFile_MissingFileIsFine(t *testing.T) {
+	values, err := readConfigFile(filepath.Join(t.TempDir(), "nope.json"))
+	require.NoError(t, err)
+	assert.Nil(t, values)
+}
+
+func TestReadConfigFile_Errors(t *testing.T) {
+	cases := map[string]string{
+		"not JSON":          `HOLD_DURATION=2m`,
+		"number not text":   `{"HOLD_DURATION": 2}`,
+		"unknown setting":   `{"HOLD_DURATON": "2m"}`,
+		"not a JSON object": `["HOLD_DURATION"]`,
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := readConfigFile(writeFile(t, content))
+			assert.Error(t, err)
+		})
+	}
+}
+
+// The file's values are used, and an env var with the same name wins.
+func TestConfigFile_EnvVarOverridesFile(t *testing.T) {
+	file := map[string]string{"HOLD_DURATION": "2m", "PAYMENT_FAILURE_RATE": "0.5"}
+	env := fakeEnv(map[string]string{"HOLD_DURATION": "30s"})
+	cfg, err := loadConfig(withFile(env, file))
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, cfg.HoldDuration, "env var wins")
+	assert.Equal(t, 0.5, cfg.PaymentFailureRate, "from the file")
+	assert.Equal(t, "8080", cfg.APIPort, "default")
+}
+
+// The config.json in the repository loads and holds the assignment's values.
+func TestRepositoryConfigFile(t *testing.T) {
+	values, err := readConfigFile(filepath.Join("..", "..", DefaultConfigFile))
+	require.NoError(t, err)
+	require.NotNil(t, values, "backend/config.json should exist")
+	cfg, err := loadConfig(withFile(fakeEnv(nil), values))
+	require.NoError(t, err)
+	assert.Equal(t, 15*time.Minute, cfg.HoldDuration)
+	assert.Equal(t, 0.15, cfg.PaymentFailureRate)
+	assert.False(t, cfg.PaymentTestCodes)
+	assert.Equal(t, DefaultConfig(), cfg, "the file matches the built-in defaults")
 }

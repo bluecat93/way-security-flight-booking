@@ -1,0 +1,19 @@
+{
+  "_comment": "Settings for the worker and the REST server (both read this file at start-up, so restart them after a change). An environment variable with the same name overrides a value here. Durations: 15m, 30s, 500ms. See README 'Settings'.",
+
+  "_HOLD_DURATION": "Seat hold time. The assignment requires 15 minutes; use lower value for testing",
+  "HOLD_DURATION": "15m",
+
+  "_PAYMENT_FAILURE_RATE": "Chance (0 to 1) that one payment attempt is declined. 15% per requested.",
+  "PAYMENT_FAILURE_RATE": "0.15",
+
+  "_PAYMENT_DELAY": "Simulated payment processing time, picked at random between these two.",
+  "PAYMENT_MIN_DELAY": "500ms",
+  "PAYMENT_MAX_DELAY": "3000ms",
+
+  "_PAYMENT_TEST_CODES": "true turns on the test codes 11111 (succeeds), 00000 (declined), 99999 (times out). Set it in both processes: the worker uses it, the server tells the web app.",
+  "PAYMENT_TEST_CODES": "false",
+
+  "TEMPORAL_ADDRESS": "localhost:7233",
+  "API_PORT": "8080"
+}

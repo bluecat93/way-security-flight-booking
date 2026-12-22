@@ -93,9 +93,19 @@ flight workflows when it starts.
 `PAYMENT_TEST_CODES=true` turns on the test payment codes below, for demos and tests. Leave it out
 and every code goes through the normal 15% simulation (and the page doesn't mention test codes).
 
-### Settings (environment variables)
+### Settings: `backend/config.json` (or environment variables)
 
-| Variable | Default | Used by | Meaning |
+The worker and the REST server read their settings from
+[`backend/config.json`](backend/config.json) when they start. Edit it and restart them to change,
+for example, the seat hold time. Each value can also be set with an environment variable of the
+same name, which **wins over the file** (handy for one-off runs and used by the test scripts).
+Without the file, the defaults below apply. `CONFIG_FILE` points to a different file. The start-up
+log shows which file was used (`configFile=config.json`).
+
+The spec rules (10 seconds per payment attempt, 3 attempts) are fixed in the code on purpose
+(`shared/names.go`); they aren't settings.
+
+| Setting | Default | Used by | Meaning |
 |---|---|---|---|
 | `HOLD_DURATION` | `15m` | server | Seat hold time, e.g. `30s` or `2m` for demos |
 | `PAYMENT_FAILURE_RATE` | `0.15` | worker | Chance a payment attempt is declined |
@@ -103,6 +113,8 @@ and every code goes through the normal 15% simulation (and the page doesn't ment
 | `TEMPORAL_ADDRESS` | `localhost:7233` | both | Temporal server |
 | `API_PORT` | `8080` | server | REST port |
 | `PAYMENT_TEST_CODES` | `false` | worker + server | Turns on the test payment codes below (the server only uses it to tell the web app) |
+
+For a quick demo, either set `"HOLD_DURATION": "2m"` in `config.json`, or override it for one run:
 
 ```powershell
 $env:HOLD_DURATION='2m'; go run ./cmd/server
@@ -129,7 +141,7 @@ to every order that was holding seats, and those orders end as `CANCELLED` with 
 
 | What | Command | Needs the stack running? |
 |---|---|---|
-| Go unit tests (73) | `cd backend; go test ./...` | No |
+| Go unit tests (78) | `cd backend; go test ./...` | No |
 | Frontend tests (40) | `cd frontend; npm test` | No |
 | Frontend build + lint | `npm run build; npm run lint` | No |
 | API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `PAYMENT_TEST_CODES=true`, server with `HOLD_DURATION=20s` |

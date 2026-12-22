@@ -25,7 +25,7 @@ import (
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	cfg, err := shared.LoadConfig()
+	cfg, configFile, err := shared.LoadConfig()
 	if err != nil {
 		logger.Error("Invalid configuration", "error", err)
 		os.Exit(1)
@@ -58,11 +58,20 @@ func main() {
 	})
 
 	logger.Info("Worker starting", "taskQueue", shared.TaskQueue, "temporal", cfg.TemporalAddress,
-		"paymentFailureRate", cfg.PaymentFailureRate, "paymentTestCodes", cfg.PaymentTestCodes)
+		"paymentFailureRate", cfg.PaymentFailureRate, "paymentTestCodes", cfg.PaymentTestCodes,
+		"configFile", configFileName(configFile))
 
 	// Run until Ctrl+C. In-flight work is handed back to Temporal on exit.
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		logger.Error("Worker stopped with an error", "error", err)
 		os.Exit(1)
 	}
+}
+
+// configFileName is what the start-up log shows for the config file.
+func configFileName(path string) string {
+	if path == "" {
+		return "none (defaults + env vars)"
+	}
+	return path
 }

@@ -25,7 +25,7 @@ import (
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	cfg, err := shared.LoadConfig()
+	cfg, configFile, err := shared.LoadConfig()
 	if err != nil {
 		logger.Error("Invalid configuration", "error", err)
 		os.Exit(1)
@@ -71,9 +71,17 @@ func main() {
 	}()
 
 	logger.Info("REST API listening", "url", "http://localhost:"+cfg.APIPort+"/api", "holdDuration", cfg.HoldDuration,
-		"paymentTestCodes", cfg.PaymentTestCodes)
+		"paymentTestCodes", cfg.PaymentTestCodes, "configFile", configFileName(configFile))
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("Server error", "error", err)
 		os.Exit(1)
 	}
+}
+
+// configFileName is what the start-up log shows for the config file.
+func configFileName(path string) string {
+	if path == "" {
+		return "none (defaults + env vars)"
+	}
+	return path
 }

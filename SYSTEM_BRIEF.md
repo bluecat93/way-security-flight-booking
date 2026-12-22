@@ -207,8 +207,11 @@ Test names are exact Go/Vitest test names. Paths are relative to the repo root.
   `TestDebugReset`). It is unauthenticated: a known limitation for a demo.
 - **Test hooks**: payment codes `11111` (always succeeds), `00000` (always declined), `99999`
   (never answers → timeouts), **only with `PAYMENT_TEST_CODES=true`** (off by default; the UI only
-  mentions them when `GET /api/health` says they're on), plus env vars `HOLD_DURATION`, `PAYMENT_FAILURE_RATE`,
-  `PAYMENT_MIN_DELAY`, `PAYMENT_MAX_DELAY`, `TEMPORAL_ADDRESS`, `API_PORT`.
+  mentions them when `GET /api/health` says they're on), plus the settings `HOLD_DURATION`, `PAYMENT_FAILURE_RATE`,
+  `PAYMENT_MIN_DELAY`, `PAYMENT_MAX_DELAY`, `TEMPORAL_ADDRESS`, `API_PORT`, read from
+  `backend/config.json` (which holds the assignment's values: 15 min hold, 15% failures, test codes
+  off), with an environment variable of the same name overriding the file (`shared/config.go`,
+  tests `TestReadConfigFile*`, `TestConfigFile_EnvVarOverridesFile`, `TestRepositoryConfigFile`).
 - **Persistence across Temporal restarts**: `--db-filename temporal.db`.
 
 ### Known limitations (documented in the README)
@@ -242,7 +245,7 @@ cd frontend; npm install; npm run dev                         # http://localhost
 
 | Check | Command | Expected |
 |---|---|---|
-| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (73 tests) |
+| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (78 tests) |
 | Static checks | `cd backend; gofmt -l . ; go vet ./...` | no output |
 | Integration (needs the stack, `HOLD_DURATION=20s`, `PAYMENT_TEST_CODES=true`) | `cd backend; go test -tags integration -count=1 ./integration` | 9/9 pass, ~45 s |
 | API smoke test (needs `HOLD_DURATION=30s`, `PAYMENT_TEST_CODES=true` on worker and server) | `pwsh scripts/smoke-test.ps1` | 24 PASS, 0 failures |

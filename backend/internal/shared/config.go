@@ -1,14 +1,26 @@
 package shared
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// Config holds settings read from environment variables. Every field has a
-// default, so the app runs with no env vars set at all.
+// Config holds the app's settings. Each value comes from, in order of
+// priority:
+//
+//  1. an environment variable (e.g. HOLD_DURATION=2m), for one-off changes
+//     and the test scripts;
+//  2. the config file, backend/config.json, which uses the same names;
+//  3. the built-in default below.
+//
+// So the app also runs with no config file and no env vars at all.
 // See PROJECT_PLAN.md, Section 4.6.
 type Config struct {
 	TemporalAddress string // TEMPORAL_ADDRESS, used by server and worker
@@ -42,9 +54,73 @@ func DefaultConfig() Config {
 	}
 }
 
-// LoadConfig reads settings from the process environment.
-func LoadConfig() (Config, error) {
-	return loadConfig(os.Getenv)
+// DefaultConfigFile is the config file read when CONFIG_FILE isn't set. The
+// worker and the server are started from the backend folder, so this is
+// backend/config.json.
+const DefaultConfigFile = "config.json"
+
+// configKeys are the setting names allowed in the config file (the same as
+// the env var names). Anything else is a typo and is reported.
+var configKeys = []string{
+	"TEMPORAL_ADDRESS", "API_PORT", "HOLD_DURATION",
+	"PAYMENT_FAILURE_RATE", "PAYMENT_MIN_DELAY", "PAYMENT_MAX_DELAY", "PAYMENT_TEST_CODES",
+}
+
+// LoadConfig reads the config file (CONFIG_FILE, or config.json) and the
+// environment, and returns the settings plus the file it used ("" if none).
+func LoadConfig() (Config, string, error) {
+	path := os.Getenv("CONFIG_FILE")
+	if path == "" {
+		path = DefaultConfigFile
+	}
+	file, err := readConfigFile(path)
+	if err != nil {
+		return Config{}, "", err
+	}
+	if file == nil {
+		path = "" // no file: defaults and env vars only
+	}
+	cfg, err := loadConfig(withFile(os.Getenv, file))
+	return cfg, path, err
+}
+
+// readConfigFile reads a JSON object of setting name → value, e.g.
+// {"HOLD_DURATION": "15m"}. A missing file is fine (returns nil). Keys that
+// start with "_" are comments and are ignored.
+func readConfigFile(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("can't read config file %s: %w", path, err)
+	}
+	var raw map[string]string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("config file %s must be a JSON object of text values, e.g. {\"HOLD_DURATION\": \"15m\"}: %w", path, err)
+	}
+	values := map[string]string{}
+	for key, value := range raw {
+		if strings.HasPrefix(key, "_") {
+			continue // a comment
+		}
+		if !slices.Contains(configKeys, key) {
+			return nil, fmt.Errorf("config file %s: unknown setting %q (known: %s)", path, key, strings.Join(configKeys, ", "))
+		}
+		values[key] = value
+	}
+	return values, nil
+}
+
+// withFile returns a lookup function that prefers the environment and falls
+// back to the config file's value.
+func withFile(getenv func(string) string, file map[string]string) func(string) string {
+	return func(key string) string {
+		if v := getenv(key); v != "" {
+			return v
+		}
+		return file[key]
+	}
 }
 
 // loadConfig does the real work. It takes a lookup function instead of
