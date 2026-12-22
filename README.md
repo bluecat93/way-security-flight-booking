@@ -74,8 +74,8 @@ Four terminals, from the repository root:
 | # | Terminal | Command |
 |---|---|---|
 | 1 | Temporal server | `temporal server start-dev --db-filename temporal.db` |
-| 2 | Worker | `cd backend; $env:PAYMENT_TEST_CODES='true'; go run ./cmd/worker` |
-| 3 | REST server | `cd backend; $env:PAYMENT_TEST_CODES='true'; go run ./cmd/server` |
+| 2 | Worker | `cd backend; go run ./cmd/worker` |
+| 3 | REST server | `cd backend; go run ./cmd/server` |
 | 4 | Web app | `cd frontend; npm run dev` |
 
 | What | URL |
@@ -90,17 +90,27 @@ everything in memory, and restarting it resets all orders and seats. To start fr
 and delete `temporal.db`. After restarting Temporal, restart the REST server too: it creates the
 flight workflows when it starts.
 
-`PAYMENT_TEST_CODES=true` turns on the test payment codes below, for demos and tests. Leave it out
-and every code goes through the normal 15% simulation (and the page doesn't mention test codes).
+This runs with the assignment's settings from `backend/config.json`: a 15-minute hold and the
+normal 15% payment simulation, with the test payment codes off. To run with other settings, start
+both programs with `-config <file>` (see below).
 
-### Settings: `backend/config.json` (or environment variables)
+### Settings: config files
 
-The worker and the REST server read their settings from
-[`backend/config.json`](backend/config.json) when they start. Edit it and restart them to change,
-for example, the seat hold time. Each value can also be set with an environment variable of the
-same name, which **wins over the file** (handy for one-off runs and used by the test scripts).
-Without the file, the defaults below apply. `CONFIG_FILE` points to a different file. The start-up
-log shows which file was used (`configFile=config.json`).
+The worker and the REST server read their settings from a JSON config file when they start. It is
+the only source of settings. To change one, edit the file and restart both programs.
+
+| File | Used for | Values |
+|---|---|---|
+| [`backend/config.json`](backend/config.json) | Normal runs (used when `-config` isn't given) | The assignment's: 15-minute hold, 15% failures, test codes off |
+| [`backend/config.test.json`](backend/config.test.json) | The integration, smoke and durability tests | Same, but a 20-second hold and the test payment codes on |
+| `backend/config.local.json` (git-ignored, create it yourself) | Your own demo settings, e.g. a 2-minute hold | Anything |
+
+`-config <file>` chooses the file, e.g. `go run ./cmd/server -config config.test.json` (pass the
+same file to the worker and the server). Without `-config`, `config.json` is used, and if it doesn't
+exist the built-in defaults below apply. A file given with `-config` must exist, or the program
+refuses to start. A setting a file leaves out keeps its default. Unknown setting names and bad
+values stop the program with an error. Keys starting with `_` are comments. The start-up log shows
+which file was used (`configFile=...`).
 
 The spec rules (10 seconds per payment attempt, 3 attempts) are fixed in the code on purpose
 (`shared/names.go`); they aren't settings.
@@ -114,13 +124,11 @@ The spec rules (10 seconds per payment attempt, 3 attempts) are fixed in the cod
 | `API_PORT` | `8080` | server | REST port |
 | `PAYMENT_TEST_CODES` | `false` | worker + server | Turns on the test payment codes below (the server only uses it to tell the web app) |
 
-For a quick demo, either set `"HOLD_DURATION": "2m"` in `config.json`, or override it for one run:
+For a demo, create `backend/config.local.json`, for example
+`{"HOLD_DURATION": "2m", "PAYMENT_TEST_CODES": "true"}`, and start both programs with
+`-config config.local.json`.
 
-```powershell
-$env:HOLD_DURATION='2m'; go run ./cmd/server
-```
-
-### Test payment codes (only with `PAYMENT_TEST_CODES=true`)
+### Test payment codes (only with `"PAYMENT_TEST_CODES": "true"`)
 
 | Code | Behaviour |
 |---|---|
@@ -141,12 +149,12 @@ to every order that was holding seats, and those orders end as `CANCELLED` with 
 
 | What | Command | Needs the stack running? |
 |---|---|---|
-| Go unit tests (78) | `cd backend; go test ./...` | No |
+| Go unit tests (82) | `cd backend; go test ./...` | No |
 | Frontend tests (40) | `cd frontend; npm test` | No |
 | Frontend build + lint | `npm run build; npm run lint` | No |
-| API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `PAYMENT_TEST_CODES=true`, server with `HOLD_DURATION=20s` |
-| API smoke script (24 checks) | `pwsh scripts/smoke-test.ps1` | Yes, worker + server with `PAYMENT_TEST_CODES=true`, server with `HOLD_DURATION=30s` |
-| Durability (kill the worker mid-order) | `pwsh scripts/durability-test.ps1` | Yes, server with `HOLD_DURATION=20s`, but **stop your own worker first**: the script runs its own (with test codes on) |
+| API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `-config config.test.json` |
+| API smoke script (24 checks) | `pwsh scripts/smoke-test.ps1` | Yes, worker + server with `-config config.test.json` |
+| Durability (kill the worker mid-order) | `pwsh scripts/durability-test.ps1` | Yes, server with `-config config.test.json`, but **stop your own worker first**: the script runs its own (with the same file) |
 
 The workflow unit tests use Temporal's test environment, which skips time: a 15-minute hold is
 tested in milliseconds. Results of the last full run, including the manual browser checklist,
@@ -170,7 +178,7 @@ are in [QA.md](QA.md).
 | D12 | No database, no login, no real payment provider | Out of scope; Temporal holds all state |
 | D13 | Vite + React + TypeScript, hand-built seat map, plain CSS | Seat status comes from our backend; a seat-map library would fight that. Fewer dependencies to explain |
 | D14 | Go standard library `net/http` for REST | Go 1.22 routing is enough; nothing extra to learn or explain |
-| D15 | Test hooks: env vars and magic payment codes, the codes only when `PAYMENT_TEST_CODES=true` | Expiry, failure and timeout can be shown in seconds instead of minutes, while a normal run always uses the real 15% simulation |
+| D15 | Test hooks: a test config file (`config.test.json`, chosen with `-config`) and magic payment codes, the codes only when `PAYMENT_TEST_CODES` is `"true"` | Expiry, failure and timeout can be shown in seconds instead of minutes, while a normal run always uses the real 15% simulation |
 
 Full reasoning: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 2.
 
@@ -256,7 +264,7 @@ The spec leaves some points open. What I chose:
 ## Demo script (~5 minutes)
 
 1. Show the architecture diagram above and the two workflows in the Temporal UI (http://localhost:8233).
-2. Start the worker and server with `PAYMENT_TEST_CODES=true`, and the server with `HOLD_DURATION=2m`. Book FB101 in two browser windows (one normal, one
+2. Start the worker and server with `-config config.local.json` (2-minute hold, test codes on; see Settings). Book FB101 in two browser windows (one normal, one
    private) and try the same seat → the second gets "just got taken by someone else".
 3. Change seats → the timer restarts. Open the order in the Temporal UI and show the history
    (updates, activities, timer).

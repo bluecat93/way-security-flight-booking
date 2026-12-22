@@ -6,21 +6,24 @@ Plan and checklist: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 7.
 
 > **Update 2026-12-22 (review fixes).** After an independent review the behaviour after 3 failed
 > payment attempts now follows the spec literally: the order ends as `FAILED`, its seats are
-> released, and the server sets the message. The test payment codes now need
-> `PAYMENT_TEST_CODES=true`. All automated checks below were re-run on 2026-12-22 against the
-> real stack (worker + server with `PAYMENT_TEST_CODES=true`). Rows still marked ⏳ are manual
-> browser checks that have not been repeated since the change.
+> released, and the server sets the message. The test payment codes are now off unless the
+> setting `PAYMENT_TEST_CODES` turns them on. Rows still marked ⏳ are manual browser checks that
+> have not been repeated since the change.
+>
+> **Update 2026-12-22 (config files).** Settings now come only from a config file, chosen with
+> `-config` (no environment variables). The automated checks below were re-run against the real
+> stack with worker and server started with `-config config.test.json` (20 s hold, test codes on).
 
 ## Summary
 
 | Level | How to run | Result |
 |---|---|---|
-| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 78 pass (2026-12-22) |
+| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 82 pass (2026-12-22) |
 | Frontend unit tests (seat map, countdown, payment form, status banner, order summary, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 40 pass (2026-12-22) |
 | Frontend build + lint | `npm run build`, `npm run lint` | ✅ clean (2026-12-22) |
 | API end-to-end, Go (`integration` tag) | `go test -tags integration -count=1 -v ./integration/...` | ✅ 9 pass (~45 s, 2026-12-22) |
 | API smoke script | `pwsh scripts/smoke-test.ps1` | ✅ 24 checks pass (2026-12-22) |
-| Durability: kill/restart the worker | `pwsh scripts/durability-test.ps1` | ✅ 6 checks pass (2026-12-22) |
+| Durability: kill/restart the worker | `pwsh scripts/durability-test.ps1` | ✅ 7 checks pass (2026-12-22) |
 | Manual browser checklist | below | ✅ 12 pass, M7/M8 to repeat after the change (⏳), 1 not run (M14) |
 
 No open failures.
@@ -49,7 +52,7 @@ The script starts its own worker, kills it with `Stop-Process -Force` at bad mom
 
 | # | Scenario | Result |
 |---|---|---|
-| D1 | Worker killed while a seat is held, kept down **longer than the 20 s hold**, restarted | ✅ The timer lives in the Temporal server, so on restart the order moved to `EXPIRED` straight away and the seat was released |
+| D1 | Worker killed while a seat is held, kept down **longer than the 20 s hold**, restarted | ✅ While the worker was down, reading the order returned a 5xx (checked by the script). The timer lives in the Temporal server, so on restart the order moved to `EXPIRED` straight away and the seat was released |
 | D2 | Worker killed during payment attempt 1 (`99999`), restarted after 5 s | ✅ Temporal timed attempt 1 out at 10 s, attempts 2 and 3 ran on the new worker, then `FAILED` after 3 attempts |
 | D3 | Worker killed right after paying with `11111`, restarted after 5 s | ✅ Payment resumed, order `CONFIRMED`, seat `booked` |
 
@@ -60,7 +63,7 @@ that message and recovers by itself when the worker is back (it keeps polling).
 
 ## Manual checklist (PROJECT_PLAN.md 7.3)
 
-Server started with `HOLD_DURATION=2m`. "Second user" steps were done with a second order created through the API.
+Server ran with a 2-minute hold. "Second user" steps were done with a second order created through the API.
 
 | # | Scenario | Result | Notes |
 |---|---|---|---|

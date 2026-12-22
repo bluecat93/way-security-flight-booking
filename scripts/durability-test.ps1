@@ -3,15 +3,17 @@
 # gives us: the order's state and timers live in the Temporal server, not in
 # the worker process, so a crashed worker just picks up where it left off.
 #
-# Needs: Temporal dev server + REST server running (HOLD_DURATION=20s), and
-# NO other worker running (this script starts and kills its own, with the
-# test payment codes turned on).
+# Needs: Temporal dev server + the REST server started with the test settings
+#   cd backend; .\bin\server.exe -config config.test.json
+# and NO other worker running (this script starts and kills its own, also with
+# -config config.test.json: 20-second hold, test payment codes on).
 # Build the worker first:  cd backend; go build -o bin\worker.exe ./cmd/worker
 # Run:  pwsh scripts/durability-test.ps1
 $ErrorActionPreference = 'Stop'
 $base = 'http://localhost:8080/api'
 $workerExe = Join-Path $PSScriptRoot '..\backend\bin\worker.exe'
-$env:PAYMENT_TEST_CODES = 'true' # the worker started below inherits this
+# Absolute path, because the worker is started from wherever this script runs.
+$testConfig = (Resolve-Path (Join-Path $PSScriptRoot '..\backend\config.test.json')).Path
 $fails = 0
 
 function Check($name, $ok, $info = '') {
@@ -23,7 +25,7 @@ function Api($method, $path, $body) {
     if ($body) { $p.Body = ($body | ConvertTo-Json) }
     Invoke-RestMethod @p
 }
-function Start-Worker { Start-Process -FilePath $workerExe -WindowStyle Hidden -PassThru }
+function Start-Worker { Start-Process -FilePath $workerExe -ArgumentList '-config', "`"$testConfig`"" -WindowStyle Hidden -PassThru }
 function FreeSeat($flight) {
     ((Api GET "/flights/$flight/seats").seats | Where-Object status -eq 'available' | Select-Object -Last 1).seatId
 }
@@ -50,8 +52,11 @@ Check 'seat held' ((Api GET "/orders/$($o.orderId)").status -eq 'SEATS_HELD')
 Stop-Process -Id $worker.Id -Force
 Write-Host "      worker killed; waiting 25 s (longer than the 20 s hold)..."
 Start-Sleep 25
-$mid = Api GET "/orders/$($o.orderId)"
-Write-Host "      while the worker is down the API reports: $($mid.status) (last known state)"
+# With no worker, nothing can answer the order's query, so the API can't read
+# the order at all: it waits ~10 s and returns an error (README, Known limitations).
+$mid = Invoke-RestMethod -Uri "$base/orders/$($o.orderId)" -SkipHttpErrorCheck -StatusCodeVariable midStatus -TimeoutSec 30
+Write-Host "      while the worker is down, reading the order returns HTTP $midStatus $($mid.error.code) (expected: orders can't be read without a worker)"
+Check 'reading the order fails (5xx) while no worker runs' ($midStatus -ge 500) "HTTP $midStatus"
 
 $worker = Start-Worker
 Write-Host "      worker restarted"

@@ -49,7 +49,7 @@ type Server struct {
 }
 
 // NewServer creates the REST server. holdDuration is passed into every new
-// OrderWorkflow (HOLD_DURATION env var; 15 minutes by default).
+// OrderWorkflow (the HOLD_DURATION setting; 15 minutes by default).
 func NewServer(tc TemporalClient, holdDuration time.Duration, logger *slog.Logger) *Server {
 	return &Server{
 		temporal:          tc,

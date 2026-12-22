@@ -1,5 +1,5 @@
 {
-  "_comment": "Settings for the worker and the REST server (both read this file at start-up, so restart them after a change). An environment variable with the same name overrides a value here. Durations: 15m, 30s, 500ms. See README 'Settings'.",
+  "_comment": "Settings for the worker and the REST server, with the assignment's values. Both read this file at start-up when no -config is given, so restart them after a change. The tests use config.test.json. Durations: 15m, 30s, 500ms. See README 'Settings'.",
 
   "_HOLD_DURATION": "Seat hold time. The assignment requires 15 minutes; use lower value for testing",
   "HOLD_DURATION": "15m",

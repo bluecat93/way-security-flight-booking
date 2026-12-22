@@ -3,6 +3,7 @@ package shared
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,22 +13,20 @@ import (
 	"time"
 )
 
-// Config holds the app's settings. Each value comes from, in order of
-// priority:
+// Config holds the app's settings. They come from one JSON config file
+// (backend/config.json by default; choose another with -config). A setting
+// that isn't in the file keeps its built-in default (DefaultConfig), so the
+// app also runs with no config file at all.
 //
-//  1. an environment variable (e.g. HOLD_DURATION=2m), for one-off changes
-//     and the test scripts;
-//  2. the config file, backend/config.json, which uses the same names;
-//  3. the built-in default below.
-//
-// So the app also runs with no config file and no env vars at all.
+// The spec's fixed rules (10 seconds per payment attempt, 3 attempts) are
+// constants in names.go, not settings.
 // See PROJECT_PLAN.md, Section 4.6.
 type Config struct {
 	TemporalAddress string // TEMPORAL_ADDRESS, used by server and worker
 	APIPort         string // API_PORT, used by the REST server
 
 	// HoldDuration is read by the REST server and passed into each
-	// OrderWorkflow. Lower it (e.g. HOLD_DURATION=30s) to test expiry quickly.
+	// OrderWorkflow. config.test.json lowers it to 20s to test expiry quickly.
 	HoldDuration time.Duration // HOLD_DURATION
 
 	// Payment simulation, used by the worker's ProcessPayment activity.
@@ -39,10 +38,11 @@ type Config struct {
 	// (always succeeds / always declined / times out). Off by default, so a
 	// normal run always goes through the real 15% simulation. Read by the
 	// worker (to honour the codes) and the REST server (to tell the UI).
-	PaymentTestCodes bool // PAYMENT_TEST_CODES=true
+	PaymentTestCodes bool // PAYMENT_TEST_CODES
 }
 
-// DefaultConfig returns the settings used when no env vars are set.
+// DefaultConfig returns the settings used for anything the config file
+// doesn't set: the assignment's values.
 func DefaultConfig() Config {
 	return Config{
 		TemporalAddress:    "localhost:7233",
@@ -54,39 +54,51 @@ func DefaultConfig() Config {
 	}
 }
 
-// DefaultConfigFile is the config file read when CONFIG_FILE isn't set. The
+// DefaultConfigFile is the config file used when -config isn't given. The
 // worker and the server are started from the backend folder, so this is
 // backend/config.json.
 const DefaultConfigFile = "config.json"
 
-// configKeys are the setting names allowed in the config file (the same as
-// the env var names). Anything else is a typo and is reported.
+// configKeys are the setting names allowed in the config file. Anything
+// else is a typo and is reported.
 var configKeys = []string{
 	"TEMPORAL_ADDRESS", "API_PORT", "HOLD_DURATION",
 	"PAYMENT_FAILURE_RATE", "PAYMENT_MIN_DELAY", "PAYMENT_MAX_DELAY", "PAYMENT_TEST_CODES",
 }
 
-// LoadConfig reads the config file (CONFIG_FILE, or config.json) and the
-// environment, and returns the settings plus the file it used ("" if none).
-func LoadConfig() (Config, string, error) {
-	path := os.Getenv("CONFIG_FILE")
-	if path == "" {
-		path = DefaultConfigFile
-	}
-	file, err := readConfigFile(path)
+// LoadConfigFromFlags handles the -config command-line flag of the worker
+// and the server and loads that file. It returns the settings and the file
+// it used ("" if the default file doesn't exist).
+func LoadConfigFromFlags() (Config, string, error) {
+	path := flag.String("config", DefaultConfigFile, "settings file (JSON); without it, "+DefaultConfigFile+" or the built-in defaults")
+	flag.Parse()
+	chosen := false // did the user pass -config?
+	flag.Visit(func(f *flag.Flag) { chosen = chosen || f.Name == "config" })
+	return LoadConfig(*path, chosen)
+}
+
+// LoadConfig reads the settings from the file at path. If that file doesn't
+// exist: when the user chose it (-config), that's an error; for the default
+// file, the built-in defaults are used. It returns the file it used ("" if
+// none).
+func LoadConfig(path string, chosen bool) (Config, string, error) {
+	values, err := readConfigFile(path)
 	if err != nil {
 		return Config{}, "", err
 	}
-	if file == nil {
-		path = "" // no file: defaults and env vars only
+	if values == nil {
+		if chosen {
+			return Config{}, "", fmt.Errorf("config file %s not found", path)
+		}
+		path = "" // no file: built-in defaults
 	}
-	cfg, err := loadConfig(withFile(os.Getenv, file))
+	cfg, err := loadConfig(func(key string) string { return values[key] })
 	return cfg, path, err
 }
 
 // readConfigFile reads a JSON object of setting name → value, e.g.
-// {"HOLD_DURATION": "15m"}. A missing file is fine (returns nil). Keys that
-// start with "_" are comments and are ignored.
+// {"HOLD_DURATION": "15m"}. A missing file returns nil (the caller decides
+// whether that's ok). Keys that start with "_" are comments and are ignored.
 func readConfigFile(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -112,26 +124,16 @@ func readConfigFile(path string) (map[string]string, error) {
 	return values, nil
 }
 
-// withFile returns a lookup function that prefers the environment and falls
-// back to the config file's value.
-func withFile(getenv func(string) string, file map[string]string) func(string) string {
-	return func(key string) string {
-		if v := getenv(key); v != "" {
-			return v
-		}
-		return file[key]
-	}
-}
-
-// loadConfig does the real work. It takes a lookup function instead of
-// calling os.Getenv directly, so tests can pass fake values.
-func loadConfig(getenv func(string) string) (Config, error) {
+// loadConfig turns the file's text values into a Config, starting from the
+// defaults and checking every value. get returns a setting's value, or ""
+// if the file doesn't set it.
+func loadConfig(get func(string) string) (Config, error) {
 	cfg := DefaultConfig()
 
-	if v := getenv("TEMPORAL_ADDRESS"); v != "" {
+	if v := get("TEMPORAL_ADDRESS"); v != "" {
 		cfg.TemporalAddress = v
 	}
-	if v := getenv("API_PORT"); v != "" {
+	if v := get("API_PORT"); v != "" {
 		if _, err := strconv.Atoi(v); err != nil {
 			return Config{}, fmt.Errorf("API_PORT must be a number, got %q", v)
 		}
@@ -139,24 +141,24 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	}
 
 	var err error
-	if cfg.HoldDuration, err = durationEnv(getenv, "HOLD_DURATION", cfg.HoldDuration); err != nil {
+	if cfg.HoldDuration, err = durationSetting(get, "HOLD_DURATION", cfg.HoldDuration); err != nil {
 		return Config{}, err
 	}
-	if cfg.PaymentMinDelay, err = durationEnv(getenv, "PAYMENT_MIN_DELAY", cfg.PaymentMinDelay); err != nil {
+	if cfg.PaymentMinDelay, err = durationSetting(get, "PAYMENT_MIN_DELAY", cfg.PaymentMinDelay); err != nil {
 		return Config{}, err
 	}
-	if cfg.PaymentMaxDelay, err = durationEnv(getenv, "PAYMENT_MAX_DELAY", cfg.PaymentMaxDelay); err != nil {
+	if cfg.PaymentMaxDelay, err = durationSetting(get, "PAYMENT_MAX_DELAY", cfg.PaymentMaxDelay); err != nil {
 		return Config{}, err
 	}
 
-	if v := getenv("PAYMENT_FAILURE_RATE"); v != "" {
+	if v := get("PAYMENT_FAILURE_RATE"); v != "" {
 		rate, err := strconv.ParseFloat(v, 64)
 		if err != nil || rate < 0 || rate > 1 {
 			return Config{}, fmt.Errorf("PAYMENT_FAILURE_RATE must be a number between 0 and 1, got %q", v)
 		}
 		cfg.PaymentFailureRate = rate
 	}
-	if v := getenv("PAYMENT_TEST_CODES"); v != "" {
+	if v := get("PAYMENT_TEST_CODES"); v != "" {
 		on, err := strconv.ParseBool(v)
 		if err != nil {
 			return Config{}, fmt.Errorf("PAYMENT_TEST_CODES must be true or false, got %q", v)
@@ -174,9 +176,9 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	return cfg, nil
 }
 
-// durationEnv parses a Go duration such as "15m", "30s" or "500ms".
-func durationEnv(getenv func(string) string, name string, def time.Duration) (time.Duration, error) {
-	v := getenv(name)
+// durationSetting parses a Go duration such as "15m", "30s" or "500ms".
+func durationSetting(get func(string) string, name string, def time.Duration) (time.Duration, error) {
+	v := get(name)
 	if v == "" {
 		return def, nil
 	}

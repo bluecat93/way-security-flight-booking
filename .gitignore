@@ -22,3 +22,6 @@ Thumbs.db
 
 # Temporal dev server data (temporal server start-dev --db-filename temporal.db)
 temporal.db*
+
+# Your own local settings (start the worker and server with -config config.local.json)
+backend/config.local.json

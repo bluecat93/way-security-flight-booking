@@ -106,9 +106,10 @@ type FlightSeatsView struct {
 type OrderWorkflowInput struct {
 	OrderID  string `json:"orderId"`
 	FlightID string `json:"flightId"`
-	// HoldDuration comes from the HOLD_DURATION env var, read by the REST
-	// server. Workflows must not read env vars themselves (it would break
-	// deterministic replay), so it is passed in. 0 means DefaultHoldDuration.
+	// HoldDuration comes from the HOLD_DURATION setting in the config file,
+	// read by the REST server. Workflows must not read files or settings
+	// themselves (it would break deterministic replay), so it is passed in.
+	// 0 means DefaultHoldDuration.
 	HoldDuration time.Duration `json:"holdDuration"`
 }
 

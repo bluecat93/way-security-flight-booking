@@ -68,7 +68,7 @@ These answer the open questions in the spec. Each one goes into the README's "De
 | D12 | No database, no auth, no real payment provider. | Out of scope. Temporal holds all state. |
 | D13 | Frontend: **Vite + React + TypeScript**, hand-built seat grid, plain CSS, `react-router-dom`. No UI/seat-map library. | Seat status comes from our backend; a library would fight that. Fewer deps to explain. |
 | D14 | REST: Go standard library `net/http` (Go 1.22+ routing). No web framework. | Nothing to explain beyond the stdlib. |
-| D15 | **Test hooks via env vars and magic payment codes** (Section 4.6). | Makes expiry/failure/timeout demonstrable in seconds instead of minutes. |
+| D15 | **Test hooks via a test config file and magic payment codes** (Section 4.6). | Makes expiry/failure/timeout demonstrable in seconds instead of minutes. |
 
 ---
 
@@ -304,8 +304,14 @@ Mapping Temporal error type → HTTP: `SeatUnavailable`→409 `SEAT_UNAVAILABLE`
 ### 4.5 Flight catalog (`flights.json`)
 3 flights, e.g. `FB101 TLV→LHR`, `FB202 TLV→JFK`, `FB303 TLV→CDG`; each 10 rows × `A–F`, `aisleAfter: ["C"]`. Departure times a few weeks in the future (fixed dates are fine).
 
-### 4.6 Configuration and test hooks (`internal/shared/config.go`, read from env vars)
-| Env var | Default | Used by | Purpose |
+### 4.6 Configuration and test hooks (`internal/shared/config.go`, read from a config file)
+
+Settings come only from a JSON config file, read by the worker and the server at start-up:
+`backend/config.json` (the assignment's values; used by default), `backend/config.test.json`
+(20 s hold, test codes on; for the integration, smoke and durability tests), or the file given
+with `-config <file>`. A setting the file leaves out keeps the default below.
+
+| Setting | Default | Used by | Purpose |
 |---|---|---|---|
 | `TEMPORAL_ADDRESS` | `localhost:7233` | server, worker | Temporal server |
 | `API_PORT` | `8080` | server | REST port |
@@ -314,9 +320,9 @@ Mapping Temporal error type → HTTP: `SeatUnavailable`→409 `SEAT_UNAVAILABLE`
 | `PAYMENT_MIN_DELAY` / `PAYMENT_MAX_DELAY` | `500ms` / `3s` | worker | Simulated processing time |
 | `PAYMENT_TEST_CODES` | `false` | worker, server | Turns on the magic payment codes below (server: reports it in `/api/health` for the UI hint) |
 
-**Note on `HOLD_DURATION`:** workflows must not read env vars (that would break deterministic replay). So the **REST server** reads it and passes it in via `OrderWorkflowInput.HoldDuration` (Section 4.3). Zero means `DefaultHoldDuration`.
+**Note on `HOLD_DURATION`:** workflows must not read files or other outside settings (that would break deterministic replay). So the **REST server** reads it and passes it in via `OrderWorkflowInput.HoldDuration` (Section 4.3). Zero means `DefaultHoldDuration`.
 
-**Magic payment codes** (worker, for demos and QA; only with `PAYMENT_TEST_CODES=true`):
+**Magic payment codes** (worker, for demos and QA; only when `PAYMENT_TEST_CODES` is `"true"`):
 | Code | Behaviour |
 |---|---|
 | `00000` | Always declined → shows 3 failed attempts → `FAILED` |
@@ -573,7 +579,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 **Owns:** `backend/integration/*`, `QA.md` (test results), small fixes coordinated with owners.
 **Tasks**
 1. Run the whole stack (4 terminals, Section 4.1). Fix integration bugs (or hand them back to the owner WP).
-2. **Automated API end-to-end tests** (`//go:build integration`, run with `go test -tags integration ./integration/...`, assume stack is running with `HOLD_DURATION=20s`):
+2. **Automated API end-to-end tests** (`//go:build integration`, run with `go test -tags integration ./integration/...`, assume the stack is running with `-config config.test.json`):
    - happy path with code `11111` → `CONFIRMED`, seats show `booked`
    - two orders race for the same seat (parallel requests) → exactly one wins, other gets 409
    - seat change frees old seats for others
@@ -594,7 +600,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 1. What it is (2–3 lines) + architecture diagram (ASCII or Mermaid) incl. FlightWorkflow/OrderWorkflow.
 2. **Prerequisites** (Go, Temporal CLI, Node) with `winget` commands.
 3. **How to run** (4 terminals) + URLs (app 5173, Temporal UI 8233).
-4. **How to test** (unit, frontend, integration) + test-hook env vars and magic codes.
+4. **How to test** (unit, frontend, integration) + config files and magic codes.
 5. **Design decisions** (table D1–D15, short).
 6. **Spec interpretations** (the open questions and what we chose: retries, timeout counts, timer pause, timer start, terminal states).
 7. **Temporal concepts used** — where each appears (workflow, activity, signal, update, query, timer/AwaitWithTimeout, retry policy, entity workflow, SignalExternalWorkflow).
@@ -631,7 +637,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 | R9 order = one workflow | WP3 | all | Temporal UI check M11 |
 | R10 internal inventory | WP1 | race test | — |
 
-### 7.3 Manual QA checklist (run with `HOLD_DURATION=2m` unless stated)
+### 7.3 Manual QA checklist (run with a 2-minute hold unless stated)
 | # | Scenario | Expected |
 |---|---|---|
 | M1 | Open app, list flights, book FB101 | Order page opens, status `CREATED`, timer running |

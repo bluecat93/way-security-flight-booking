@@ -12,7 +12,7 @@ import (
 )
 
 // Magic payment codes for demos and QA (PROJECT_PLAN.md, Section 4.6).
-// They only work when PaymentConfig.TestCodes is on (PAYMENT_TEST_CODES=true).
+// They only work when PaymentConfig.TestCodes is on (the config file sets PAYMENT_TEST_CODES to "true").
 const (
 	CodeAlwaysSucceeds = "11111"
 	CodeAlwaysDeclined = "00000"

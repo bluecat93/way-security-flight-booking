@@ -1,8 +1,9 @@
 # End-to-end API smoke test against the running stack (Temporal + worker + server).
-# Start the worker and the server with the test payment codes on, and the
-# server with a short hold so the expiry check finishes quickly:
-#   $env:PAYMENT_TEST_CODES='true'; go run ./cmd/worker
-#   $env:PAYMENT_TEST_CODES='true'; $env:HOLD_DURATION='30s'; go run ./cmd/server
+# Start the worker and the server with the test settings (backend/config.test.json:
+# test payment codes on, 20-second hold so the expiry check finishes quickly).
+# From the backend folder:
+#   .\bin\worker.exe -config config.test.json
+#   .\bin\server.exe -config config.test.json
 # Then run:  pwsh scripts/smoke-test.ps1      (PowerShell 7+)
 $ErrorActionPreference = 'Stop'
 $base = 'http://localhost:8080/api'
@@ -23,7 +24,7 @@ function SeatStatus($flight, $seat) { ((Call GET "/flights/$flight/seats").Body.
 
 # Health / flights
 $r = Call GET '/health'; Check 'health 200 + X-Server-Time' ($r.Status -eq 200 -and $r.Time) $r.Raw
-Check 'test payment codes on (PAYMENT_TEST_CODES=true)' ($r.Body.testPaymentCodes -eq $true) $r.Raw
+Check 'test payment codes on (config.test.json)' ($r.Body.testPaymentCodes -eq $true) $r.Raw
 $r = Call GET '/flights'; Check 'flights: 3' ($r.Status -eq 200 -and $r.Body.Count -eq 3) $r.Raw
 $r = Call GET '/flights/FB303/seats'; Check 'seat map 60 seats, no orderId leak' ($r.Status -eq 200 -and $r.Body.seats.Count -eq 60 -and $r.Raw -notmatch 'orderId') $r.Raw.Substring(0,80)
 
@@ -81,12 +82,12 @@ Call POST "/orders/$D/payment" @{ code = '54321' } | Out-Null
 $o = WaitStatus $D @('CONFIRMED','SEATS_HELD') 20
 Check 'D normal code CONFIRMED' ($o.status -eq 'CONFIRMED') ($o | ConvertTo-Json -Compress)
 
-# Expiry: B holds a seat, wait for the 30s hold to run out
+# Expiry: E holds a seat, wait for the 20s hold to run out
 $free2 = ((Call GET '/flights/FB303/seats').Body.seats | Where-Object status -eq 'available' | Select-Object -First 1).seatId
 $E = (Call POST '/orders' @{ flightId = 'FB303' }).Body.orderId
 Call PUT "/orders/$E/seats" @{ seats = @($free2) } | Out-Null
-$o = WaitStatus $E @('EXPIRED') 40
-Check 'E EXPIRED after 30s' ($o.status -eq 'EXPIRED' -and $o.failureReason -match '30 seconds') ($o | ConvertTo-Json -Compress)
+$o = WaitStatus $E @('EXPIRED') 35
+Check 'E EXPIRED after 20s' ($o.status -eq 'EXPIRED' -and $o.failureReason -match '20 seconds') ($o | ConvertTo-Json -Compress)
 Start-Sleep -Milliseconds 500
 Check "$free2 released after expiry" ((SeatStatus FB303 $free2) -eq 'available') ''
 

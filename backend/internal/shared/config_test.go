@@ -10,13 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeEnv turns a map into a getenv-style function for tests.
-func fakeEnv(vals map[string]string) func(string) string {
+// fileValues turns a map into the lookup function loadConfig expects, as if
+// the values came from a config file.
+func fileValues(vals map[string]string) func(string) string {
 	return func(k string) string { return vals[k] }
 }
 
+// Nothing set → the assignment's values.
 func TestLoadConfig_Defaults(t *testing.T) {
-	cfg, err := loadConfig(fakeEnv(nil))
+	cfg, err := loadConfig(fileValues(nil))
 	require.NoError(t, err)
 	assert.Equal(t, DefaultConfig(), cfg)
 	assert.Equal(t, 15*time.Minute, cfg.HoldDuration)
@@ -26,8 +28,9 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	assert.False(t, cfg.PaymentTestCodes, "test payment codes are off unless asked for")
 }
 
-func TestLoadConfig_Overrides(t *testing.T) {
-	cfg, err := loadConfig(fakeEnv(map[string]string{
+// Every setting a config file can contain is read.
+func TestLoadConfig_AllSettings(t *testing.T) {
+	cfg, err := loadConfig(fileValues(map[string]string{
 		"TEMPORAL_ADDRESS":     "temporal:7233",
 		"API_PORT":             "9090",
 		"HOLD_DURATION":        "30s",
@@ -60,9 +63,9 @@ func TestLoadConfig_InvalidValues(t *testing.T) {
 		"negative min delay":  {"PAYMENT_MIN_DELAY": "-1s"},
 		"test codes not bool": {"PAYMENT_TEST_CODES": "maybe"},
 	}
-	for name, env := range cases {
+	for name, vals := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := loadConfig(fakeEnv(env))
+			_, err := loadConfig(fileValues(vals))
 			assert.Error(t, err)
 		})
 	}
@@ -119,26 +122,58 @@ func TestReadConfigFile_Errors(t *testing.T) {
 	}
 }
 
-// The file's values are used, and an env var with the same name wins.
-func TestConfigFile_EnvVarOverridesFile(t *testing.T) {
-	file := map[string]string{"HOLD_DURATION": "2m", "PAYMENT_FAILURE_RATE": "0.5"}
-	env := fakeEnv(map[string]string{"HOLD_DURATION": "30s"})
-	cfg, err := loadConfig(withFile(env, file))
+// No config file (and no -config) → the built-in defaults.
+func TestLoadConfig_NoFileUsesDefaults(t *testing.T) {
+	cfg, used, err := LoadConfig(filepath.Join(t.TempDir(), DefaultConfigFile), false)
 	require.NoError(t, err)
-	assert.Equal(t, 30*time.Second, cfg.HoldDuration, "env var wins")
-	assert.Equal(t, 0.5, cfg.PaymentFailureRate, "from the file")
-	assert.Equal(t, "8080", cfg.APIPort, "default")
+	assert.Equal(t, DefaultConfig(), cfg)
+	assert.Empty(t, used, "no file was used")
 }
 
-// The config.json in the repository loads and holds the assignment's values.
-func TestRepositoryConfigFile(t *testing.T) {
-	values, err := readConfigFile(filepath.Join("..", "..", DefaultConfigFile))
+// The file given with -config is the one read.
+func TestLoadConfig_UsesTheChosenFile(t *testing.T) {
+	path := writeFile(t, `{"HOLD_DURATION": "2m", "PAYMENT_TEST_CODES": "true"}`)
+	cfg, used, err := LoadConfig(path, true)
 	require.NoError(t, err)
-	require.NotNil(t, values, "backend/config.json should exist")
-	cfg, err := loadConfig(withFile(fakeEnv(nil), values))
+	assert.Equal(t, path, used)
+	assert.Equal(t, 2*time.Minute, cfg.HoldDuration)
+	assert.True(t, cfg.PaymentTestCodes)
+	assert.Equal(t, 0.15, cfg.PaymentFailureRate, "not in the file → default")
+}
+
+// A file the user chose with -config must exist.
+func TestLoadConfig_ChosenFileMissingIsAnError(t *testing.T) {
+	_, _, err := LoadConfig(filepath.Join(t.TempDir(), "nope.json"), true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found")
+}
+
+// A bad value in the file stops start-up with an error.
+func TestLoadConfig_BadValueInFileIsAnError(t *testing.T) {
+	_, _, err := LoadConfig(writeFile(t, `{"HOLD_DURATION": "soon"}`), true)
+	assert.Error(t, err)
+}
+
+// The config.json in the repository holds the assignment's values.
+func TestRepositoryConfigFile(t *testing.T) {
+	cfg, _, err := LoadConfig(filepath.Join("..", "..", DefaultConfigFile), true)
 	require.NoError(t, err)
 	assert.Equal(t, 15*time.Minute, cfg.HoldDuration)
 	assert.Equal(t, 0.15, cfg.PaymentFailureRate)
 	assert.False(t, cfg.PaymentTestCodes)
 	assert.Equal(t, DefaultConfig(), cfg, "the file matches the built-in defaults")
+}
+
+// config.test.json (used by the integration, smoke and durability tests)
+// differs only in a 20-second hold and the test codes turned on.
+func TestRepositoryTestConfigFile(t *testing.T) {
+	cfg, _, err := LoadConfig(filepath.Join("..", "..", "config.test.json"), true)
+	require.NoError(t, err)
+	assert.Equal(t, 20*time.Second, cfg.HoldDuration)
+	assert.True(t, cfg.PaymentTestCodes)
+
+	want := DefaultConfig()
+	want.HoldDuration = 20 * time.Second
+	want.PaymentTestCodes = true
+	assert.Equal(t, want, cfg, "everything else as in config.json")
 }

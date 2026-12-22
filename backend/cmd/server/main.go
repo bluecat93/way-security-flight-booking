@@ -3,7 +3,8 @@
 // On startup it makes sure every flight has its FlightWorkflow running, then
 // serves the API on API_PORT (default 8080).
 //
-// Run it from the backend folder:  go run ./cmd/server
+// Run it from the backend folder:  go run ./cmd/server [-config config.test.json]
+// Settings come from config.json (or the file given with -config).
 package main
 
 import (
@@ -25,7 +26,7 @@ import (
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	cfg, configFile, err := shared.LoadConfig()
+	cfg, configFile, err := shared.LoadConfigFromFlags()
 	if err != nil {
 		logger.Error("Invalid configuration", "error", err)
 		os.Exit(1)
@@ -81,7 +82,7 @@ func main() {
 // configFileName is what the start-up log shows for the config file.
 func configFileName(path string) string {
 	if path == "" {
-		return "none (defaults + env vars)"
+		return "none (built-in defaults)"
 	}
 	return path
 }

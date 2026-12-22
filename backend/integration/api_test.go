@@ -4,14 +4,14 @@
 // stack over HTTP: Temporal dev server + worker + REST server. They are
 // skipped by a normal `go test ./...` because of the build tag above.
 //
-// Run the stack (short hold so the expiry test is quick), then the tests:
+// Run the stack with the test settings (config.test.json: 20-second hold so
+// the expiry test is quick, test payment codes on), then the tests. From the
+// backend folder:
 //
 //	temporal server start-dev --db-filename temporal.db
-//	$env:PAYMENT_TEST_CODES='true'; go run ./cmd/worker
-//	$env:PAYMENT_TEST_CODES='true'; $env:HOLD_DURATION='20s'; go run ./cmd/server
+//	.\bin\worker.exe -config config.test.json
+//	.\bin\server.exe -config config.test.json
 //	go test -tags integration -count=1 -v ./integration/...
-//
-// Set API_URL to test a server somewhere other than http://localhost:8080/api.
 package integration
 
 import (
@@ -19,8 +19,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,12 +31,8 @@ import (
 // Small HTTP client
 // ---------------------------------------------------------------------------
 
-var baseURL = func() string {
-	if u := os.Getenv("API_URL"); u != "" {
-		return strings.TrimRight(u, "/")
-	}
-	return "http://localhost:8080/api"
-}()
+// baseURL is the REST server started with config.test.json (API_PORT 8080).
+const baseURL = "http://localhost:8080/api"
 
 var httpClient = &http.Client{Timeout: 20 * time.Second}
 
@@ -203,7 +197,7 @@ func TestHealth(t *testing.T) {
 	require.Equal(t, http.StatusOK, call(t, "GET", "/health", nil, &body))
 	assert.Equal(t, "ok", body.Status)
 	// The payment tests below use 00000 and 99999, so they need the codes on.
-	assert.True(t, body.TestPaymentCodes, "start the worker and server with PAYMENT_TEST_CODES=true")
+	assert.True(t, body.TestPaymentCodes, "start the worker and server with -config config.test.json")
 }
 
 // Happy path: hold seats, pay with the always-succeeds code, get confirmed.
@@ -340,7 +334,7 @@ func TestHoldExpires(t *testing.T) {
 	held := getOrder(t, o.OrderID)
 	wait := time.Until(*held.HoldExpiresAt)
 	if wait > time.Minute {
-		t.Skipf("server hold is %s; start the server with HOLD_DURATION=20s to run this test", wait.Round(time.Second))
+		t.Skipf("server hold is %s; start the server with -config config.test.json to run this test", wait.Round(time.Second))
 	}
 
 	done := waitFor(t, o.OrderID, "EXPIRED", wait+10*time.Second)
