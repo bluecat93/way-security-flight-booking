@@ -129,8 +129,8 @@ to every order that was holding seats, and those orders end as `CANCELLED` with 
 
 | What | Command | Needs the stack running? |
 |---|---|---|
-| Go unit tests (72) | `cd backend; go test ./...` | No |
-| Frontend tests (35) | `cd frontend; npm test` | No |
+| Go unit tests (73) | `cd backend; go test ./...` | No |
+| Frontend tests (40) | `cd frontend; npm test` | No |
 | Frontend build + lint | `npm run build; npm run lint` | No |
 | API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `PAYMENT_TEST_CODES=true`, server with `HOLD_DURATION=20s` |
 | API smoke script (24 checks) | `pwsh scripts/smoke-test.ps1` | Yes, worker + server with `PAYMENT_TEST_CODES=true`, server with `HOLD_DURATION=30s` |
@@ -149,7 +149,7 @@ are in [QA.md](QA.md).
 | D3 | One `OrderWorkflow` per order owns the whole order | Required by the spec |
 | D4 | Holding seats: Order → activity → **Update** on the flight. Releasing/booking: Order → **Signal** to the flight | Holding needs an answer ("ok" / "seat taken"). Release and book need no answer, so a one-way signal is enough; because a signal can still fail to be delivered, the order tries each one up to 3 times (`signalFlight`). A workflow can't call another workflow's Update directly, so an activity does it |
 | D5 | The 15-minute timer starts when the order is created and restarts on every successful seat change | Also cleans up orders where no seats were ever picked |
-| D6 | The timer is paused once payment starts; seats can't change during payment | Payment takes at most ~32 s; expiring in the middle of a payment would be confusing |
+| D6 | The timer stops once payment starts (and never restarts: payment ends the order either way); seats can't change during payment | Payment takes at most ~32 s; expiring in the middle of a payment would be confusing |
 | D7 | "3 retries" = 3 attempts with the same code, written as a loop in the workflow (each activity call has `MaximumAttempts: 1`) | So the UI can show "attempt 2 of 3" live. A Temporal RetryPolicy with 3 attempts would also work but hides the progress |
 | D8 | A timed-out attempt counts as a failed attempt | The spec says the code is checked within 10 seconds |
 | D9 | A code that isn't exactly 5 digits is rejected at once and doesn't use an attempt | It's an input error, not a payment failure |
@@ -217,7 +217,9 @@ The spec leaves some points open. What I chose:
   this isn't handled.
 - After an unclear `HoldSeats` failure (e.g. a timeout) the order asks the flight what it really
   holds, so a lost answer doesn't leave them out of step. If that question fails too (rare), the
-  order keeps its old seats while the flight may hold the new ones until the order ends.
+  order keeps its old seats while the flight may hold the new ones until the order ends. If the user
+  then pays, `book-seats` books the seats the flight holds (the new set), while the order and its
+  confirmation list the old set.
 - The `OrderWorkflow` logic changed (3 failed payments now end the order as `FAILED`) without
   Temporal workflow versioning (`workflow.GetVersion`). An order started on the old code and still
   open when the new worker replays it could fail with a non-determinism error. Fine for a demo

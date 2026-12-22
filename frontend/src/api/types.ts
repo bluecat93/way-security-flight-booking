@@ -9,7 +9,7 @@ export type SeatStatus = 'available' | 'held' | 'booked'
 export type OrderStatus =
   | 'CREATED' // no seats yet, timer running
   | 'SEATS_HELD' // seats held, timer running
-  | 'PAYMENT_PENDING' // paying, timer paused
+  | 'PAYMENT_PENDING' // paying, timer stopped (payment ends the order either way)
   | 'CONFIRMED' // terminal
   | 'EXPIRED' // terminal, seats released
   | 'FAILED' // terminal, payment failed 3 times, seats released

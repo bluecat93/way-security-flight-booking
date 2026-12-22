@@ -92,7 +92,7 @@ p { margin: 0 0 0.75rem; }
 .timer-hint { color: var(--muted); font-size: 0.75rem; text-align: center; }
 .timer-urgent { border-color: var(--danger); }
 .timer-urgent .timer-value { color: var(--danger); }
-.timer-paused .timer-value { color: var(--muted); }
+.timer-stopped .timer-value { color: var(--muted); }
 
 /* Status banners */
 .banner { border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }
@@ -158,3 +158,6 @@ p { margin: 0 0 0.75rem; }
 }
 .modal ul { padding-left: 1.2rem; margin: 0.5rem 0 1rem; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+
+/* Seats of a finished order that went back to the flight */
+.seats-released { color: var(--muted); text-decoration: line-through; }

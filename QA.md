@@ -15,8 +15,8 @@ Plan and checklist: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 7.
 
 | Level | How to run | Result |
 |---|---|---|
-| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 72 pass (2026-12-22) |
-| Frontend unit tests (seat map, countdown, payment form, status banner, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 35 pass (2026-12-22) |
+| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 73 pass (2026-12-22) |
+| Frontend unit tests (seat map, countdown, payment form, status banner, order summary, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 40 pass (2026-12-22) |
 | Frontend build + lint | `npm run build`, `npm run lint` | ✅ clean (2026-12-22) |
 | API end-to-end, Go (`integration` tag) | `go test -tags integration -count=1 -v ./integration/...` | ✅ 9 pass (~45 s, 2026-12-22) |
 | API smoke script | `pwsh scripts/smoke-test.ps1` | ✅ 24 checks pass (2026-12-22) |

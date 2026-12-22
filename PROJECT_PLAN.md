@@ -59,7 +59,7 @@ These answer the open questions in the spec. Each one goes into the README's "De
 | D3 | **One `OrderWorkflow` per order** owns the whole order: seats, timer, payment, result. | Satisfies R9. |
 | D4 | Seat holds go **Order → activity → Flight (Workflow Update)**. Release/book go **Order → Flight (Signal)**. | Holding needs an answer ("ok" / "seat taken") → Update. Release/book need no answer → a one-way Signal is enough (the order tries each one up to 3 times, since delivery can fail). A workflow can't call another workflow's Update directly, so an activity does it. |
 | D5 | The 15-min timer **starts when the order is created** and **resets on every successful seat change**. | Also cleans up abandoned orders that never picked seats. |
-| D6 | **Timer is paused once payment starts.** Seats can't be changed during payment. | Payment takes ≤ ~35 s; cancelling mid-payment would be confusing and could charge for released seats. |
+| D6 | **Timer stops once payment starts** (payment ends the order either way, so it never restarts). Seats can't be changed during payment. | Payment takes ≤ ~35 s; cancelling mid-payment would be confusing and could charge for released seats. |
 | D7 | **"3 retries" = 3 automatic attempts with the same code**, 10 s timeout each. Retries are a loop in the workflow (each activity call has `MaximumAttempts: 1`). | Loop lets the UI show "attempt 2 of 3" live (R7). Alternative (Temporal RetryPolicy with MaximumAttempts 3) is mentioned in README. |
 | D8 | A timed-out attempt **counts as a failed attempt**. | Spec: "checks code within 10 seconds". |
 | D9 | Invalid code format (not exactly 5 digits) is **rejected immediately** and does **not** use an attempt. | It's input validation, not a payment failure. |
@@ -182,7 +182,7 @@ type OrderStatus string
 const (
     OrderCreated        OrderStatus = "CREATED"         // no seats yet, timer running
     OrderSeatsHeld      OrderStatus = "SEATS_HELD"      // seats held, timer running
-    OrderPaymentPending OrderStatus = "PAYMENT_PENDING" // paying, timer paused
+    OrderPaymentPending OrderStatus = "PAYMENT_PENDING" // paying, timer stopped
     OrderConfirmed      OrderStatus = "CONFIRMED"       // terminal
     OrderFailed         OrderStatus = "FAILED"          // terminal, seats released
     OrderExpired        OrderStatus = "EXPIRED"         // terminal, seats released
@@ -242,7 +242,7 @@ type OrderView struct {
     FlightID         string      `json:"flightId"`
     Status           OrderStatus `json:"status"`
     Seats            []string    `json:"seats"`
-    HoldExpiresAt    *time.Time  `json:"holdExpiresAt"`    // nil when paused/terminal
+    HoldExpiresAt    *time.Time  `json:"holdExpiresAt"`    // nil while paying (timer stopped) or when terminal
     Payment          PaymentView `json:"payment"`
     FailureReason    string      `json:"failureReason,omitempty"`
     ConfirmationCode string      `json:"confirmationCode,omitempty"`
@@ -429,7 +429,7 @@ func (a *Activities) SendConfirmation(ctx, SendConfirmationInput) error
 - **OrderPage (`/orders/:orderId`)** — refresh-safe (all state comes from the server):
   - Polls `GET /api/orders/:id` every 1 s until a terminal status; polls seats every 2 s.
   - **SeatMap:** grid rows 1..N, letters with aisle gap. Seat colours: available / **my selection (draft)** / held by me / held by others / booked. Clicking edits a *local draft*; button **"Hold these seats"** / **"Update seats"** → `PUT seats`. Disabled while paying/terminal.
-  - **CountdownTimer:** `mm:ss` from `holdExpiresAt` corrected by `X-Server-Time`; ticks every 250 ms; turns red under 1 min; shows "paused" during payment.
+  - **CountdownTimer:** `mm:ss` from `holdExpiresAt` corrected by `X-Server-Time`; ticks every 250 ms; turns red under 1 min; shows "Stopped" during payment.
   - **OrderSummary:** flight, seats, status badge.
   - **PaymentForm:** 5-digit input (digits only, client-side check), "Pay" → `POST payment`. Shows "Processing… attempt N of 3" and last error.
   - **StatusBanner:** clear messages for `CONFIRMED` (with confirmation code), `FAILED` (reason), `EXPIRED`; button "Start a new booking".
@@ -532,7 +532,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 - fail, fail, succeed → `CONFIRMED`, attempts=3
 - fail ×3 → `FAILED`, `release-seats` signalled, reason mentions 3 attempts (R5, R8)
 - timeout errors count as failures (D8)
-- timer paused during payment: payment starting at minute 14:59 and taking 30 s does **not** expire (D6)
+- timer stops during payment: payment starting at minute 14:59 and taking 30 s does **not** expire (D6)
 - expiry while a seat change is in flight waits for it, then re-evaluates
 - workflow ends only after all handlers finished
 **Done when:** all tests pass; code reads top-to-bottom like Section 5.2; comments explain Await/AwaitWithTimeout, update validators, determinism.

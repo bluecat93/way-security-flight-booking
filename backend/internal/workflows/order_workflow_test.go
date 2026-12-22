@@ -303,8 +303,9 @@ func TestOrder_PaymentTimeoutsThreeTimes_OrderFails(t *testing.T) {
 }
 
 // The payment activity is configured with the spec's 10-second limit (from
-// the moment it is queued, and from the moment it starts) and no automatic
-// retries (our loop does the retrying).
+// the moment it is queued, and from the moment it starts). That Temporal
+// never retries it is checked by TestOrder_PaymentErrorIsNotRetriedByTemporal
+// (the test environment doesn't expose the retry policy to the activity).
 func TestOrder_PaymentActivityOptions(t *testing.T) {
 	h := newOrderHarness(t)
 	h.holdSeatsOK().Once()
@@ -330,9 +331,42 @@ func TestOrder_PaymentActivityOptions(t *testing.T) {
 	assert.Equal(t, shared.ProcessPaymentInput{OrderID: orderID, Code: "12345", Attempt: 1}, input)
 }
 
-// D6: once payment starts, the hold timer is paused. Payment starting 2 s
+// Even a retryable error (a "gateway glitch", not a decline) is not retried
+// by Temporal: our loop counts it as a failed attempt and runs the next one.
+// Each of our attempts calls the activity exactly once (Temporal attempt 1).
+func TestOrder_PaymentErrorIsNotRetriedByTemporal(t *testing.T) {
+	h := newOrderHarness(t)
+	h.holdSeatsOK().Once()
+	h.expectFlightSignal(shared.SignalBookSeats).Once()
+	h.confirmationOK()
+
+	type call struct {
+		ourAttempt      int   // our loop's attempt number (ProcessPaymentInput.Attempt)
+		temporalAttempt int32 // Temporal's retry counter for this activity call
+	}
+	var calls []call
+	h.payment().Return(func(ctx context.Context, in shared.ProcessPaymentInput) error {
+		calls = append(calls, call{in.Attempt, activity.GetInfo(ctx).Attempt})
+		if in.Attempt == 1 {
+			return fmt.Errorf("gateway glitch") // a plain, retryable error
+		}
+		return nil
+	}).Twice()
+
+	h.at(time.Minute, func() { h.setSeats("1A") })
+	h.at(2*time.Minute, func() { h.pay("12345") })
+	final := h.run()
+
+	assert.Equal(t, []call{{1, 1}, {2, 1}}, calls, "attempt 1 once, then attempt 2: no Temporal retry of attempt 1")
+	assert.Equal(t, shared.OrderConfirmed, final.Status)
+	assert.Equal(t, 2, final.Payment.Attempts)
+	assert.Equal(t, "attempt 1: payment error", final.Payment.LastError)
+}
+
+// D6: once payment starts, the hold timer stops (payment ends the order
+// either way, so it never restarts). Payment starting 2 s
 // before expiry and taking ~26 s must not expire the order.
-func TestOrder_TimerPausedDuringPayment(t *testing.T) {
+func TestOrder_TimerStopsDuringPayment(t *testing.T) {
 	h := newOrderHarness(t)
 	h.holdSeatsOK().Once()
 	h.payment().After(8 * time.Second).Return(errDeclined).Twice()

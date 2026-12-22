@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OrderStatus, OrderView } from '../api/types'
@@ -73,7 +73,11 @@ describe('OrderPage', () => {
 
     expect(await screen.findByText('Processing payment…')).toBeInTheDocument()
     expect(screen.getByText(/of 3/)).toHaveTextContent('Attempt 2 of 3')
-    expect(screen.getByRole('timer')).toHaveTextContent('Paused')
+    expect(screen.getByRole('timer')).toHaveTextContent('Stopped')
+    // Seats are still the order's while paying: no "released" label.
+    const summary = within(screen.getByLabelText('Order summary'))
+    expect(summary.getByText('Seats')).toBeInTheDocument()
+    expect(summary.queryByText('Seats (released)')).not.toBeInTheDocument()
   })
 
   it('shows the failure reason for a FAILED order and stops polling', async () => {
@@ -83,6 +87,11 @@ describe('OrderPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(reason)
     expect(screen.queryByLabelText('Payment')).not.toBeInTheDocument()
+
+    // The summary shows the last selection as released, not as held.
+    const summary = within(screen.getByLabelText('Order summary'))
+    expect(summary.getByText('Seats (released)')).toBeInTheDocument()
+    expect(summary.getByText('1A')).toHaveClass('seats-released')
 
     // The order is finished, so no more polling: wait longer than one poll interval.
     await new Promise((r) => setTimeout(r, 1500))

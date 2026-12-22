@@ -166,7 +166,8 @@ Base `http://localhost:8080/api`. Errors are always `{"error":{"code","message",
 
 Every response carries `X-Server-Time`. `OrderView` fields: `orderId, flightId, status, seats,
 holdExpiresAt (null while paying or finished), payment{attempts,maxAttempts,lastError},
-failureReason, confirmationCode, createdAt, updatedAt`.
+failureReason, confirmationCode, createdAt, updatedAt`. `seats` keeps the last selection even after
+the seats are released (`EXPIRED`, `FAILED`, `CANCELLED`); the web app labels them "Seats (released)".
 
 ---
 
@@ -180,11 +181,11 @@ Test names are exact Go/Vitest test names. Paths are relative to the repo root.
 | **R1** Seat inventory, no double booking | `FlightWorkflow`: `hold-seats` Update handler (non-blocking, so atomic) and `flightState.hold` / `release` / `book` in `flight_workflow.go`. After an unclear `HoldSeats` failure the order re-checks the flight (`flightHolds` → `HeldSeats` activity → Query `get-order-seats`), so a lost answer doesn't leave them out of step (if that query also fails, see Known limitations) | `TestFlight_HoldSeats`, `TestFlight_OrderSeatsQuery`, `TestOrder_HoldSeatsAnswerLost_FlightHasTheSeats_ChangeAccepted`, `TestOrder_HoldSeatsAnswerLost_FlightDoesNotHaveThem_OrderUnchanged`, `TestHeldSeats`, `TestFlight_ConflictIsAllOrNothing`, `TestFlight_ReholdReplacesPreviousSelection`, `TestFlight_ReleaseAndBook`; integration `TestRaceForTheSameSeat` (5 orders race for one seat → exactly 1 × 200, 4 × 409), `TestConflictIsAllOrNothing` | Two browsers, same seat: the second gets "just got taken by someone else" |
 | **R2** 15-min hold, auto-release | `OrderWorkflow.waitForPaymentOrExpiry` (durable timer via `workflow.AwaitWithTimeout`) → `EXPIRED` + `releaseSeats` signal (tried up to 3 times, `signalFlight`). Default `DefaultHoldDuration = 15m` (`shared/names.go`) | `TestOrder_StartsCreatedWithTimerRunning_ExpiresWithoutSeats`, `TestOrder_SeatChangeResetsTimer_ThenExpiresAndReleases`, `TestOrder_CustomHoldDuration`, `TestOrder_ReleaseSignalIsRetried`; integration `TestHoldExpires`; durability script scenario 1 (timer fires correctly even though the worker was down) | Run the server with `HOLD_DURATION=30s`, hold a seat, wait |
 | **R3** Timer refresh on seat change | `handleSetSeats` → `restartTimer` | `TestOrder_SeatChangeResetsTimer_ThenExpiresAndReleases` (change at min 10 → expires at min 25); integration `TestSeatChangeFreesOldSeatsAndResetsTimer` | Change seats and watch the countdown jump back |
-| **R4** 10 s payment timeout | `pay`: `ScheduleToCloseTimeout` and `StartToCloseTimeout` both `shared.PaymentAttemptTimeout` (10 s), so queue time counts too | `TestOrder_PaymentActivityOptions` (asserts both 10 s timeouts and `MaximumAttempts: 1`), `TestOrder_PaymentTimeoutsThreeTimes_OrderFails`; integration `TestPaymentTimesOut` (code `99999`: 3 × 10 s ≈ 32 s) | Pay with `99999` |
+| **R4** 10 s payment timeout | `pay`: `ScheduleToCloseTimeout` and `StartToCloseTimeout` both `shared.PaymentAttemptTimeout` (10 s), so queue time counts too | `TestOrder_PaymentActivityOptions` (asserts both 10 s timeouts and the activity input), `TestOrder_PaymentErrorIsNotRetriedByTemporal` (a retryable "gateway glitch" on attempt 1 is not retried by Temporal: the activity runs once per attempt, Temporal attempt 1 each time, and the loop moves on to attempt 2), `TestOrder_PaymentTimeoutsThreeTimes_OrderFails`; integration `TestPaymentTimesOut` (code `99999`: 3 × 10 s ≈ 32 s) | Pay with `99999` |
 | **R5** 3 attempts, then the order fails | `pay`: loop `attempt := 1..shared.MaxPaymentAttempts` (3), 1 s pause between; then `failPayment`: status `FAILED`, `failureReason` built on the server, `releaseSeats` | `TestOrder_PaymentFailsTwiceThenSucceeds`, `TestOrder_PaymentFailsThreeTimes_OrderFailsAndSeatsAreReleased`, `TestOrder_PaymentTimeoutsThreeTimes_OrderFails`; integration `TestPaymentDeclinedThreeTimes_OrderFails` (also: paying again → 409) | Pay with `00000`: "Attempt 1 of 3 … 2 … 3", then the "Payment failed" banner |
 | **R6** 15% failure simulation | `activities/payment.go` `ProcessPayment`: `rand < FailureRate` (default 0.15, env `PAYMENT_FAILURE_RATE`), random delay 0.5–3 s | `TestProcessPayment_FailureRate`, `TestProcessPayment_RealRandomnessIsRoughly15Percent`, `TestProcessPayment_DelayStaysInRange`, `TestProcessPayment_MagicCodes`, `TestProcessPayment_MagicCodesOffByDefault` (without `PAYMENT_TEST_CODES` every code, `11111` included, goes through the 15% path) | Pay with any other 5 digits several times |
 | **R7** Real-time status | Query `get-order`; frontend `hooks/usePolling.ts` (1 s order / 2 s seats), `components/CountdownTimer.tsx` + `hooks/useCountdown.ts` (server-clock corrected), `PaymentForm` attempt progress | Frontend `countdown.test.ts`, `PaymentForm.test.tsx`, `client.test.ts` (server time offset); API `TestHealthAndServerTimeHeader`, `TestServerTimeIsTakenWhenResponding` | Watch the countdown and the status badge change |
-| **R8** Graceful failures with feedback | Typed errors in `shared` → HTTP mapping in `api/errors.go` (`fromTemporal`); clear `failureReason` / `lastError` texts, all built on the server; UI `StatusBanner` (`CONFIRMED`, `EXPIRED`, `FAILED`, `CANCELLED`), seat-taken message in `OrderPage` | `TestErrorMapping`, `TestUpdate_FinishedOrderIs409`, `TestUpdate_UnknownOrderIs404`, `TestOrder_SeatUnavailable_IsPassedThroughAndStateUnchanged`, `TestOrder_ValidatorsRejectBadRequests`; integration `TestInvalidInput`; frontend `StatusBanner.test.tsx`, `OrderPage.test.tsx` (seat taken, paying, `FAILED` stops polling) | Try a taken seat, a bad code, `00000`, letting the timer expire, and stopping the worker (API answers a friendly 500 after ~10 s) |
+| **R8** Graceful failures with feedback | Typed errors in `shared` → HTTP mapping in `api/errors.go` (`fromTemporal`); clear `failureReason` / `lastError` texts, all built on the server; UI `StatusBanner` (`CONFIRMED`, `EXPIRED`, `FAILED`, `CANCELLED`), seat-taken message in `OrderPage` | `TestErrorMapping`, `TestUpdate_FinishedOrderIs409`, `TestUpdate_UnknownOrderIs404`, `TestOrder_SeatUnavailable_IsPassedThroughAndStateUnchanged`, `TestOrder_ValidatorsRejectBadRequests`; integration `TestInvalidInput`; frontend `StatusBanner.test.tsx`, `OrderSummary.test.tsx` (released seats labelled), `OrderPage.test.tsx` (seat taken, paying, `FAILED` stops polling) | Try a taken seat, a bad code, `00000`, letting the timer expire, and stopping the worker (API answers a friendly 500 after ~10 s) |
 | **R9** One workflow implements the entire order | `OrderWorkflow` covers creation → seats → timer → payment → confirm / fail / expire | All `TestOrder_*` tests; integration `TestHappyPath` | Temporal UI: one `order-…` workflow per order with the full history |
 | **R10** Inventory internal | `FlightWorkflow` entity workflow (an option the spec lists explicitly); no external service | `TestFlight_*` | Temporal UI: `flight-FB101/202/303` running |
 | **R11** Go + `start-dev` | `backend/` Go 1.27 module `flightbooking`, Temporal Go SDK v1.53; README run instructions | `go test ./...` | — |
@@ -219,7 +220,8 @@ the debug reset is open; release/book signals are tried 3 times, with no per-sea
 safety net; a debug reset that lands between a successful payment and the booking can leave a
 `CONFIRMED` order without booked seats (debug-only); if a `HoldSeats` answer is lost **and** the
 re-check query also fails (rare), the order keeps its old seats while the flight may hold the new
-ones; the `OrderWorkflow` change to `FAILED` after 3 failed payments was made without workflow
+ones, and if the user then pays, `book-seats` books the flight's (new) set while the order and its
+confirmation list the old set; the `OrderWorkflow` change to `FAILED` after 3 failed payments was made without workflow
 versioning (`workflow.GetVersion`), so an order started on the old code and replayed by the new
 worker could hit a non-determinism error (fine for a demo started fresh; production would use
 `GetVersion` or worker versioning).
@@ -240,12 +242,12 @@ cd frontend; npm install; npm run dev                         # http://localhost
 
 | Check | Command | Expected |
 |---|---|---|
-| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (72 tests) |
+| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (73 tests) |
 | Static checks | `cd backend; gofmt -l . ; go vet ./...` | no output |
 | Integration (needs the stack, `HOLD_DURATION=20s`, `PAYMENT_TEST_CODES=true`) | `cd backend; go test -tags integration -count=1 ./integration` | 9/9 pass, ~45 s |
 | API smoke test (needs `HOLD_DURATION=30s`, `PAYMENT_TEST_CODES=true` on worker and server) | `pwsh scripts/smoke-test.ps1` | 24 PASS, 0 failures |
 | Durability (needs `HOLD_DURATION=20s` and **no** other worker running; the script starts its own with test codes on) | `pwsh scripts/durability-test.ps1` | 6 PASS |
-| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 35 tests pass; lint and build clean |
+| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 40 tests pass; lint and build clean |
 | Temporal UI | http://localhost:8233 | `flight-*` running; one `order-*` per order with its event history |
 
 **Caution:** the debug reset and the integration tests share the same Temporal data. Don't press

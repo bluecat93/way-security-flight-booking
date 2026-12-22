@@ -11,7 +11,12 @@ const STATUS_TEXT: Record<OrderStatus, string> = {
   CANCELLED: 'Cancelled',
 }
 
+// In these states the order's seats went back to the flight. The API still
+// lists them (the order's last selection), so we label them as released.
+const RELEASED: readonly OrderStatus[] = ['EXPIRED', 'FAILED', 'CANCELLED']
+
 export function OrderSummary({ order, flight }: { order: OrderView; flight: Flight | undefined }) {
+  const released = RELEASED.includes(order.status)
   return (
     <section className="card summary" aria-label="Order summary">
       <div className="summary-head">
@@ -26,8 +31,10 @@ export function OrderSummary({ order, flight }: { order: OrderView; flight: Flig
         </p>
       )}
       <dl className="summary-list">
-        <dt>Seats</dt>
-        <dd>{order.seats.length > 0 ? order.seats.join(', ') : 'None yet'}</dd>
+        <dt>{released && order.seats.length > 0 ? 'Seats (released)' : 'Seats'}</dt>
+        <dd className={released ? 'seats-released' : undefined}>
+          {order.seats.length > 0 ? order.seats.join(', ') : 'None yet'}
+        </dd>
         <dt>Order</dt>
         <dd className="mono">{order.orderId}</dd>
       </dl>

@@ -6,16 +6,19 @@ interface CountdownTimerProps {
   status: OrderStatus
 }
 
-/** Shows how long the seats stay held. Paused (no countdown) during payment. */
+/**
+ * Shows how long the seats stay held. Once payment starts the timer stops for
+ * good: payment always ends the order (confirmed or failed), so it never resumes.
+ */
 export function CountdownTimer({ holdExpiresAt, status }: CountdownTimerProps) {
   const left = useCountdown(holdExpiresAt)
 
   if (status === 'PAYMENT_PENDING') {
     return (
-      <div className="timer timer-paused" role="timer">
+      <div className="timer timer-stopped" role="timer">
         <span className="timer-label">Seat hold</span>
-        <span className="timer-value">Paused</span>
-        <span className="timer-hint">while your payment is processed</span>
+        <span className="timer-value">Stopped</span>
+        <span className="timer-hint">your seats are kept while we process the payment</span>
       </div>
     )
   }

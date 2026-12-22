@@ -56,7 +56,7 @@ $r = Call POST "/orders/$A/payment" @{ code = '12a45' }; Check 'bad code -> 400 
 $r = Call POST "/orders/$B/payment" @{ code = '12345' }; Check 'pay with no seats -> 409 INVALID_STATE' ($r.Status -eq 409 -and $r.Body.error.code -eq 'INVALID_STATE') $r.Raw
 
 # A pays with 11111 -> CONFIRMED, seats booked
-$r = Call POST "/orders/$A/payment" @{ code = '11111' }; Check 'pay -> 202 PAYMENT_PENDING, timer paused' ($r.Status -eq 202 -and $r.Body.status -eq 'PAYMENT_PENDING' -and $null -eq $r.Body.holdExpiresAt) $r.Raw
+$r = Call POST "/orders/$A/payment" @{ code = '11111' }; Check 'pay -> 202 PAYMENT_PENDING, timer stopped' ($r.Status -eq 202 -and $r.Body.status -eq 'PAYMENT_PENDING' -and $null -eq $r.Body.holdExpiresAt) $r.Raw
 $o = WaitStatus $A @('CONFIRMED') 15
 Check 'A CONFIRMED with FB- code' ($o.status -eq 'CONFIRMED' -and $o.confirmationCode -match '^FB-[0-9A-F]{6}$') ($o | ConvertTo-Json -Compress)
 Start-Sleep -Milliseconds 500

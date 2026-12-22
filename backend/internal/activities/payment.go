@@ -25,8 +25,10 @@ const defaultSlowCodeDelay = 15 * time.Second
 // the user. It is called once per attempt; the order workflow decides
 // whether to try again.
 //
-// The order workflow runs it with a 10-second StartToCloseTimeout: if this
-// function takes longer, Temporal gives up on the attempt and cancels ctx.
+// The order workflow runs it with a 10-second ScheduleToCloseTimeout and a
+// 10-second StartToCloseTimeout, so time spent waiting in the task queue
+// counts too. If the attempt takes longer, Temporal gives up on it and
+// cancels ctx.
 //
 // Outcomes (the first three only with test codes turned on):
 //   - 11111: always succeeds

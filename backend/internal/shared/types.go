@@ -25,7 +25,7 @@ type OrderStatus string
 const (
 	OrderCreated        OrderStatus = "CREATED"         // no seats yet, timer running
 	OrderSeatsHeld      OrderStatus = "SEATS_HELD"      // seats held, timer running
-	OrderPaymentPending OrderStatus = "PAYMENT_PENDING" // paying, timer paused
+	OrderPaymentPending OrderStatus = "PAYMENT_PENDING" // paying, timer stopped
 	OrderConfirmed      OrderStatus = "CONFIRMED"       // terminal: paid and booked
 	OrderExpired        OrderStatus = "EXPIRED"         // terminal: seats released
 	OrderFailed         OrderStatus = "FAILED"          // terminal: 3 failed payment attempts, seats released
