@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { isTerminal, type Flight, type OrderView } from '../api/types'
 import { clearActiveOrderId, getActiveOrderId, setActiveOrderId } from '../activeOrder'
+import { DebugReset } from '../components/DebugReset'
 import { errorMessage, formatDeparture } from '../format'
 
 /** Home page: pick a flight. Booking creates an order and opens its page. */
@@ -97,6 +98,14 @@ export function FlightsPage() {
           </li>
         ))}
       </ul>
+
+      <DebugReset
+        onDone={() => {
+          // The booking in progress (if any) was cancelled by the reset.
+          if (activeOrder) clearActiveOrderId(activeOrder.orderId)
+          setActiveOrder(null)
+        }}
+      />
     </>
   )
 }

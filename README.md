@@ -28,6 +28,7 @@ flowchart LR
 - **OrderWorkflow** (`order-<uuid>`) owns one order from start to end: seats, the hold timer,
   payment attempts and the result. Status: `CREATED → SEATS_HELD → PAYMENT_PENDING → CONFIRMED`,
   or it ends as `EXPIRED`. A payment round that fails 3 times goes back to `SEATS_HELD`.
+  (`CANCELLED` only comes from the debug reset below.)
 - **FlightWorkflow** (`flight-FB101`, …) owns that flight's 60 seats. Temporal runs one handler
   at a time per workflow, so seat changes on a flight never overlap: no locks, no database.
 - The **REST server** has no state of its own. It starts workflows, reads them with Queries and
@@ -112,6 +113,14 @@ $env:HOLD_DURATION='2m'; go run ./cmd/server
 | `99999` | Never answers → each attempt times out at 10 s → fails after ~32 s |
 | any other 5 digits | Real simulation: 15% declined, random delay |
 
+### Debug tool: reset all bookings
+
+At the bottom of the flights page, **Reset all bookings** (after a warning popup) makes every
+seat on every flight available again, paid bookings included, and cancels any booking in
+progress. It's for testing and demos only. It calls `POST /api/debug/reset`, which sends the
+`reset-seats` signal to each flight workflow. The flight frees its seats and sends `order-cleared`
+to every order that was holding seats, and those orders end as `CANCELLED` with a clear message.
+
 ## How to test
 
 | What | Command | Needs the stack running? |
@@ -176,7 +185,7 @@ The spec leaves some points open. What I chose:
 | Entity workflow | `FlightWorkflow` | A long-running workflow that *is* a flight's seat inventory |
 | Update (+ validator) | `set-seats`, `submit-payment` on the order; `hold-seats` on the flight | A change that returns an answer. The validator rejects bad requests before anything is recorded in history |
 | Query | `get-order`, `get-seats` | Read-only view of a workflow's state, used by the REST API |
-| Signal | `release-seats`, `book-seats` | One-way messages from an order to its flight (`workflow.SignalExternalWorkflow`) |
+| Signal | `release-seats`, `book-seats`, `reset-seats`, `order-cleared` | One-way messages: order → flight (`workflow.SignalExternalWorkflow`), and the debug reset (REST → flight → orders) |
 | Durable timer | `workflow.AwaitWithTimeout` in `waitForPaymentOrExpiry` | The hold timer; restarted on seat change, stored in the Temporal server |
 | Activity timeout | `StartToCloseTimeout: 10s` on `ProcessPayment` | The 10-second payment limit |
 | Retry policy | `MaximumAttempts: 1` for payment (the loop does the retries), `3` for HoldSeats, `NonRetryableErrorTypes` for business errors | Retry real glitches, never retry "seat taken" or "declined" |
@@ -190,6 +199,8 @@ The spec leaves some points open. What I chose:
   until its timer runs out (there's no "cancel order" button). Same flight → the app resumes the
   existing order.
 - No user accounts: anyone with an order's link can see and act on that order.
+- The debug reset (`POST /api/debug/reset`) is open to anyone who can reach the API. A real
+  deployment would remove it or put it behind an admin login.
 - `FlightWorkflow` runs forever and doesn't use ContinueAsNew. That's fine for a demo, but a real
   flight with thousands of changes would need it to keep its history small.
 - If the worker is down, reading an order waits ~10 s and then returns a friendly error; the UI

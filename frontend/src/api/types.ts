@@ -12,8 +12,9 @@ export type OrderStatus =
   | 'PAYMENT_PENDING' // paying, timer paused
   | 'CONFIRMED' // terminal
   | 'EXPIRED' // terminal, seats released
+  | 'CANCELLED' // terminal, cleared by the debug reset tool
 
-export const TERMINAL_STATUSES: readonly OrderStatus[] = ['CONFIRMED', 'EXPIRED']
+export const TERMINAL_STATUSES: readonly OrderStatus[] = ['CONFIRMED', 'EXPIRED', 'CANCELLED']
 
 export function isTerminal(status: OrderStatus): boolean {
   return TERMINAL_STATUSES.includes(status)

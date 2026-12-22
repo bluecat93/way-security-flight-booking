@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
@@ -252,4 +253,29 @@ func TestFlight_SameOrderCanReholdItsOwnSeats(t *testing.T) {
 
 	require.True(t, again.completed)
 	assert.NoError(t, again.err)
+}
+
+// Debug reset: every seat (held or booked) becomes available, and each order
+// that was holding seats gets an "order-cleared" signal (once, even with
+// several seats). Booked seats belong to finished orders: no signal.
+func TestFlight_DebugResetFreesAllSeatsAndTellsHolders(t *testing.T) {
+	h := newFlightHarness(t)
+	for _, id := range []string{"order-1", "order-2"} {
+		h.env.OnSignalExternalWorkflow(mock.Anything, shared.OrderWorkflowID(id), "", shared.SignalOrderCleared, nil).
+			Return(nil).Once()
+	}
+	var after map[string]shared.SeatView
+
+	h.step(func() { h.hold("order-1", "1A", "1B") })
+	h.step(func() { h.hold("order-2", "3C") })
+	h.step(func() { h.hold("order-3", "5D") })
+	h.step(func() {
+		h.env.SignalWorkflow(shared.SignalBookSeats, shared.BookSeatsRequest{OrderID: "order-3"})
+	})
+	h.step(func() { h.env.SignalWorkflow(shared.SignalResetSeats, nil) })
+	h.step(func() { after = h.seats() })
+	h.run()
+
+	assertStatus(t, after, shared.SeatAvailable, "1A", "1B", "3C", "5D")
+	h.env.AssertExpectations(t)
 }

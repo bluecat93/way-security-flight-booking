@@ -48,6 +48,7 @@ type flightState struct {
 // It answers three kinds of messages (see shared/names.go):
 //   - Update "hold-seats": an order asks to hold seats; gets ok or an error.
 //   - Signal "release-seats" / "book-seats": fire-and-forget from an order.
+//   - Signal "reset-seats": debug tool, frees every seat (see reset).
 //   - Query "get-seats": read the current seat map.
 func FlightWorkflow(ctx workflow.Context, input shared.FlightWorkflowInput) error {
 	logger := workflow.GetLogger(ctx)
@@ -88,6 +89,7 @@ func FlightWorkflow(ctx workflow.Context, input shared.FlightWorkflowInput) erro
 	// wait on both channels and handle whichever message arrives next.
 	releaseCh := workflow.GetSignalChannel(ctx, shared.SignalReleaseSeats)
 	bookCh := workflow.GetSignalChannel(ctx, shared.SignalBookSeats)
+	resetCh := workflow.GetSignalChannel(ctx, shared.SignalResetSeats)
 
 	logger.Info("Flight workflow started", "flightId", input.Flight.ID, "seats", len(state.order))
 
@@ -105,6 +107,19 @@ func FlightWorkflow(ctx workflow.Context, input shared.FlightWorkflowInput) erro
 			c.Receive(ctx, &req)
 			booked := state.book(req.OrderID)
 			logger.Info("Seats booked", "orderId", req.OrderID, "seats", booked)
+		})
+		selector.AddReceive(resetCh, func(c workflow.ReceiveChannel, _ bool) {
+			c.Receive(ctx, nil)
+			cleared := state.reset()
+			logger.Info("Debug reset: all seats available", "flightId", input.Flight.ID, "ordersCleared", cleared)
+			// Tell each order that was holding seats here that they're gone,
+			// so it doesn't go on to "confirm" seats it no longer has.
+			for _, orderID := range cleared {
+				if err := workflow.SignalExternalWorkflow(ctx, shared.OrderWorkflowID(orderID), "",
+					shared.SignalOrderCleared, nil).Get(ctx, nil); err != nil {
+					logger.Warn("Could not tell order it was cleared", "orderId", orderID, "error", err)
+				}
+			}
 		})
 		selector.Select(ctx) // blocks until one signal arrives
 	}
@@ -198,6 +213,23 @@ func (s *flightState) release(orderID string) []string {
 		}
 	}
 	return released
+}
+
+// reset (debug tool) makes every seat available, booked ones included, and
+// returns the orders that were holding seats (they are still running and
+// need to be told). Booked seats belong to finished orders, so no message.
+func (s *flightState) reset() []string {
+	var holders []string
+	seen := map[string]bool{}
+	for _, id := range s.order {
+		seat := s.seats[id]
+		if seat.Status == shared.SeatHeld && !seen[seat.OrderID] {
+			seen[seat.OrderID] = true
+			holders = append(holders, seat.OrderID)
+		}
+		seat.Status, seat.OrderID = shared.SeatAvailable, ""
+	}
+	return holders
 }
 
 // book turns every seat the order holds into a booked seat.

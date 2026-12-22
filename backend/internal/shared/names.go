@@ -38,6 +38,9 @@ const (
 	SignalBookSeats = "book-seats"
 	// QueryGetSeats returns the current seat map.
 	QueryGetSeats = "get-seats"
+	// SignalResetSeats (debug tool) makes every seat available again and
+	// tells each order that was holding seats that it has been cleared.
+	SignalResetSeats = "reset-seats"
 )
 
 // Message names for OrderWorkflow (one workflow per order).
@@ -48,6 +51,9 @@ const (
 	UpdateSubmitPayment = "submit-payment"
 	// QueryGetOrder returns the current OrderView.
 	QueryGetOrder = "get-order"
+	// SignalOrderCleared is sent by a flight during a debug reset: the
+	// order's seats are gone, so the order ends as CANCELLED.
+	SignalOrderCleared = "order-cleared"
 )
 
 // Timing rules from the spec.

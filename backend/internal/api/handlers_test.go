@@ -325,3 +325,27 @@ func TestEnsureFlightWorkflows(t *testing.T) {
 	require.NoError(t, EnsureFlightWorkflows(context.Background(), tc, quietLogger))
 	tc.AssertExpectations(t)
 }
+
+// POST /api/debug/reset signals "reset-seats" to every flight.
+func TestDebugReset(t *testing.T) {
+	h, tc := newTestServer(t)
+	for _, id := range []string{"flight-FB101", "flight-FB202", "flight-FB303"} {
+		tc.On("SignalWorkflow", mock.Anything, id, "", shared.SignalResetSeats, nil).Return(nil).Once()
+	}
+
+	rec := do(h, http.MethodPost, "/api/debug/reset", "")
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"flightsReset":["FB101","FB202","FB303"]}`, rec.Body.String())
+}
+
+func TestDebugReset_TemporalDown(t *testing.T) {
+	h, tc := newTestServer(t)
+	tc.On("SignalWorkflow", mock.Anything, "flight-FB101", "", shared.SignalResetSeats, nil).
+		Return(errors.New("connection refused")).Once()
+
+	rec := do(h, http.MethodPost, "/api/debug/reset", "")
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, "INTERNAL", decodeError(t, rec).Error.Code)
+}

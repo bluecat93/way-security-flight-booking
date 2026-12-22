@@ -421,3 +421,39 @@ func TestHelpers(t *testing.T) {
 	assert.Equal(t, "90 seconds", humanDuration(90*time.Second))
 	assert.Equal(t, "1.5s", humanDuration(1500*time.Millisecond))
 }
+
+// Debug reset while the order waits with seats held: it ends as CANCELLED
+// at once, with a clear reason, and doesn't try to release seats (the
+// flight already freed them).
+func TestOrder_ClearedByDebugReset_WhileHoldingSeats(t *testing.T) {
+	h := newOrderHarness(t)
+	h.holdSeatsOK().Once()
+	h.env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Never()
+
+	h.at(time.Minute, func() { h.setSeats("1A") })
+	h.at(2*time.Minute, func() { h.env.SignalWorkflow(shared.SignalOrderCleared, nil) })
+	final := h.run()
+
+	assert.Equal(t, shared.OrderCancelled, final.Status)
+	assert.Contains(t, final.FailureReason, "debug reset")
+	assert.Nil(t, final.HoldExpiresAt)
+	assert.Equal(t, 2*time.Minute, h.elapsed(), "ends right away, not at the 15-minute expiry")
+}
+
+// Debug reset during payment: the remaining attempts are skipped and the
+// order is not confirmed (its seats are gone).
+func TestOrder_ClearedByDebugReset_DuringPayment(t *testing.T) {
+	h := newOrderHarness(t)
+	h.holdSeatsOK().Once()
+	h.payment().Return(errDeclined).Once()
+	h.env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Never()
+
+	h.at(time.Minute, func() { h.setSeats("1A") })
+	h.at(2*time.Minute, func() { h.pay("00000") })
+	// Attempt 1 fails at once; the reset arrives during the 1-second pause.
+	h.at(2*time.Minute+500*time.Millisecond, func() { h.env.SignalWorkflow(shared.SignalOrderCleared, nil) })
+	final := h.run()
+
+	assert.Equal(t, shared.OrderCancelled, final.Status)
+	assert.Equal(t, 1, final.Payment.Attempts, "no more attempts after the reset")
+}

@@ -32,6 +32,7 @@ type orderState struct {
 	pausedLeft   time.Duration // hold time left when payment started (timer paused)
 	busy         bool          // a seat change (HoldSeats activity) is in progress
 	seatsChanged bool          // set by set-seats; tells the main loop to restart the timer
+	cleared      bool          // a debug reset freed this order's seats; the order must end
 }
 
 // OrderWorkflow runs one booking from start to finish. It is the "workflow
@@ -61,13 +62,22 @@ func OrderWorkflow(ctx workflow.Context, input shared.OrderWorkflowInput) (share
 		if err := o.waitForPaymentOrExpiry(ctx); err != nil {
 			return o.snapshot(), err
 		}
+		if o.cleared {
+			o.cancelByReset(ctx)
+			break
+		}
 		if o.view.Status == shared.OrderExpired {
 			o.releaseSeats(ctx) // give the seats back to the flight
 			break
 		}
 
 		// ---- Phase 2: payment (the user submitted a code in time).
-		if o.pay(ctx) {
+		paid := o.pay(ctx)
+		if o.cleared { // a debug reset happened while paying
+			o.cancelByReset(ctx)
+			break
+		}
+		if paid {
 			o.confirm(ctx)
 			break
 		}
@@ -130,10 +140,22 @@ func (o *orderState) registerHandlers(ctx workflow.Context) error {
 	}
 
 	// Update "submit-payment".
-	return workflow.SetUpdateHandlerWithOptions(ctx, shared.UpdateSubmitPayment,
+	if err := workflow.SetUpdateHandlerWithOptions(ctx, shared.UpdateSubmitPayment,
 		o.handleSubmitPayment,
 		workflow.UpdateHandlerOptions{Validator: o.validateSubmitPayment},
-	)
+	); err != nil {
+		return err
+	}
+
+	// Signal "order-cleared": sent by the flight during a debug reset.
+	// workflow.Go starts a small background routine inside the workflow
+	// (deterministic, managed by Temporal) that waits for the signal.
+	clearedCh := workflow.GetSignalChannel(ctx, shared.SignalOrderCleared)
+	workflow.Go(ctx, func(ctx workflow.Context) {
+		clearedCh.Receive(ctx, nil)
+		o.cleared = true
+	})
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -236,13 +258,13 @@ func (o *orderState) waitForPaymentOrExpiry(ctx workflow.Context) error {
 			// changed seats or started paying. This is a durable timer:
 			// if the worker restarts, Temporal still wakes us on time.
 			woke, err := workflow.AwaitWithTimeout(ctx, remaining, func() bool {
-				return o.seatsChanged || o.view.Status == shared.OrderPaymentPending
+				return o.seatsChanged || o.cleared || o.view.Status == shared.OrderPaymentPending
 			})
 			if err != nil {
 				return err // workflow was cancelled
 			}
 			if woke {
-				if o.view.Status == shared.OrderPaymentPending {
+				if o.cleared || o.view.Status == shared.OrderPaymentPending {
 					return nil
 				}
 				o.seatsChanged = false // the deadline was already moved; wait again
@@ -297,6 +319,9 @@ func (o *orderState) pay(ctx workflow.Context) bool {
 	})
 
 	for attempt := 1; attempt <= shared.MaxPaymentAttempts; attempt++ {
+		if o.cleared {
+			return false // a debug reset happened: stop paying
+		}
 		o.view.Payment.Attempts = attempt
 		o.touch(ctx)
 
@@ -356,6 +381,16 @@ func (o *orderState) confirm(ctx workflow.Context) {
 	}).Get(ctx, nil); err != nil {
 		logger.Error("Confirmation could not be sent", "orderId", o.view.OrderID, "error", err)
 	}
+}
+
+// cancelByReset ends the order after a debug reset. The flight already freed
+// the seats, so there is nothing to release.
+func (o *orderState) cancelByReset(ctx workflow.Context) {
+	o.view.Status = shared.OrderCancelled
+	o.view.HoldExpiresAt = nil
+	o.view.FailureReason = "This booking was cleared by a debug reset of all flights. Please start a new booking."
+	o.touch(ctx)
+	workflow.GetLogger(ctx).Info("Order cleared by debug reset", "orderId", o.view.OrderID)
 }
 
 // releaseSeats tells the flight to free this order's held seats.

@@ -29,6 +29,7 @@ type TemporalClient interface {
 	ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (client.WorkflowRun, error)
 	QueryWorkflow(ctx context.Context, workflowID string, runID string, queryType string, args ...any) (converter.EncodedValue, error)
 	UpdateWorkflow(ctx context.Context, options client.UpdateWorkflowOptions) (client.WorkflowUpdateHandle, error)
+	SignalWorkflow(ctx context.Context, workflowID string, runID string, signalName string, arg any) error
 }
 
 // Server holds the handlers' dependencies.
@@ -84,6 +85,25 @@ func (s *Server) flightSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// POST /api/debug/reset  (debug tool for testing and demos)
+// Sends "reset-seats" to every flight: all seats become available, and any
+// order that was holding seats ends as CANCELLED.
+func (s *Server) debugReset(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+	defer cancel()
+
+	reset := []string{}
+	for _, f := range flights.All() {
+		if err := s.temporal.SignalWorkflow(ctx, shared.FlightWorkflowID(f.ID), "", shared.SignalResetSeats, nil); err != nil {
+			s.fail(w, r, err, CodeFlightNotFound, "Flight "+f.ID+" is not available right now")
+			return
+		}
+		reset = append(reset, f.ID)
+	}
+	s.logger.Warn("Debug reset: all flights reset", "flights", reset)
+	writeJSON(w, http.StatusOK, map[string][]string{"flightsReset": reset})
 }
 
 // POST /api/orders  {"flightId": "FB101"}

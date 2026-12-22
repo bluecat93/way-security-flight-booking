@@ -85,4 +85,6 @@ export const api = {
     request<OrderView>('PUT', `/orders/${encodeURIComponent(orderId)}/seats`, { seats }),
   submitPayment: (orderId: string, code: string) =>
     request<OrderView>('POST', `/orders/${encodeURIComponent(orderId)}/payment`, { code }),
+  /** Debug tool: free every seat on every flight and cancel open bookings. */
+  resetAllFlights: () => request<{ flightsReset: string[] }>('POST', '/debug/reset'),
 }

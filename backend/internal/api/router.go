@@ -17,6 +17,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/orders/{orderId}", s.getOrder)
 	mux.HandleFunc("PUT /api/orders/{orderId}/seats", s.setSeats)
 	mux.HandleFunc("POST /api/orders/{orderId}/payment", s.submitPayment)
+	mux.HandleFunc("POST /api/debug/reset", s.debugReset)
 
 	return withLogging(s.logger, withCORS(withServerTime(mux)))
 }
