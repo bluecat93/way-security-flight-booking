@@ -46,7 +46,6 @@ type orderState struct {
 //     FAILS: the seats are released and the user sees why.
 //
 // The user's browser follows progress through the Query "get-order".
-// See PROJECT_PLAN.md, Section 5.2.
 func OrderWorkflow(ctx workflow.Context, input shared.OrderWorkflowInput) (shared.OrderView, error) {
 	logger := workflow.GetLogger(ctx)
 

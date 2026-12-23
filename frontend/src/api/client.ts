@@ -1,4 +1,4 @@
-// Small wrapper around fetch for our REST API (PROJECT_PLAN.md, Section 4.4).
+// Small wrapper around fetch for our REST API.
 // Every function returns typed data or throws an ApiError.
 import {
   SERVER_TIME_HEADER,

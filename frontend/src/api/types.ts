@@ -1,6 +1,6 @@
 // Types for the REST API. They mirror the Go types in
-// backend/internal/shared/types.go and the API table in PROJECT_PLAN.md,
-// Section 4.4. If one side changes, the other must change too.
+// backend/internal/shared/types.go. If one side changes, the other must
+// change too.
 //
 // All times are ISO 8601 / RFC 3339 strings in UTC, e.g. "2027-02-15T08:30:00Z".
 

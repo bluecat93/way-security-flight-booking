@@ -11,7 +11,7 @@ import (
 	"flightbooking/internal/shared"
 )
 
-// API error codes (PROJECT_PLAN.md, Section 4.4).
+// API error codes. The web app reads these from the error body.
 const (
 	CodeValidation         = "VALIDATION_ERROR"
 	CodeFlightNotFound     = "FLIGHT_NOT_FOUND"

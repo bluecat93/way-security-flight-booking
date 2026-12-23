@@ -182,8 +182,6 @@ are in [QA.md](QA.md).
 | D14 | Go standard library `net/http` for REST | Go 1.22 routing is enough; nothing extra to learn or explain |
 | D15 | Test hooks: a test config file (`config.test.json`, chosen with `-config`) and magic payment codes, the codes only when `PAYMENT_TEST_CODES` is `"true"` | Expiry, failure and timeout can be shown in seconds instead of minutes, while any other code always uses the real 15% simulation. `config.json` turns the codes on for debugging; a real deployment would turn them off, since `11111` skips payment |
 
-Full reasoning: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 2.
-
 ## Spec interpretations
 
 The spec leaves some points open. What I chose:

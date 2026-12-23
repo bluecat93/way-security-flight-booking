@@ -3,8 +3,8 @@
 // the activities. Keeping them in one place means a typo in a signal name
 // becomes a compile error instead of a silent bug.
 //
-// See PROJECT_PLAN.md, Section 4 ("Contracts"). Do not change these without
-// updating the plan, because other packages depend on them.
+// Do not change these lightly: the REST server, the worker and running
+// workflows all depend on them.
 package shared
 
 import "time"

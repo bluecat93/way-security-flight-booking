@@ -184,7 +184,7 @@ type SendConfirmationInput struct {
 
 // Error type names used in Temporal ApplicationErrors. Workflows and
 // activities return errors with these types; the REST server maps each one
-// to an HTTP status code (PROJECT_PLAN.md, Section 4.4).
+// to an HTTP status code (api/errors.go).
 const (
 	ErrSeatUnavailable    = "SeatUnavailable"    // details: []string of conflicting seat IDs
 	ErrInvalidSeat        = "InvalidSeat"        // unknown seat, duplicate, or empty selection

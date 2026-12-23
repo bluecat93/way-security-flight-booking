@@ -11,7 +11,7 @@ import (
 	"flightbooking/internal/shared"
 )
 
-// Magic payment codes for demos and QA (PROJECT_PLAN.md, Section 4.6).
+// Magic payment codes for demos and QA (README, "Test payment codes").
 // They only work when PaymentConfig.TestCodes is on (the config file sets PAYMENT_TEST_CODES to "true").
 const (
 	CodeAlwaysSucceeds = "11111"

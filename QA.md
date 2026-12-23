@@ -2,7 +2,6 @@
 
 Test run: 2026-12-20, Windows 11, Go 1.27.5, Temporal CLI dev server, Node 26, against the
 real stack (Temporal dev server + worker + REST server + Vite dev server).
-Plan and checklist: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 7.
 
 > **Update 2026-12-22 (review fixes).** After an independent review the behaviour after 3 failed
 > payment attempts now follows the spec literally: the order ends as `FAILED`, its seats are
@@ -62,7 +61,7 @@ worker (reading an order or a seat map, holding seats) waits and then returns a 
 `500 INTERNAL` "Something went wrong on our side. Please try again in a moment." after ~10 s. The UI shows
 that message and recovers by itself when the worker is back (it keeps polling).
 
-## Manual checklist (PROJECT_PLAN.md 7.3)
+## Manual checklist
 
 Server ran with a 2-minute hold. "Second user" steps were done with a second order created through the API.
 

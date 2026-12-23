@@ -20,7 +20,7 @@ import (
 //
 // The spec's fixed rules (10 seconds per payment attempt, 3 attempts) are
 // constants in names.go, not settings.
-// See PROJECT_PLAN.md, Section 4.6.
+// See README, "Settings: config files".
 type Config struct {
 	TemporalAddress string // TEMPORAL_ADDRESS, used by server and worker
 	APIPort         string // API_PORT, used by the REST server

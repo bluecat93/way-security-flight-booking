@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 /**
  * Calls `fetcher` now and then every `intervalMs` while `enabled` is true.
- * This is how the page stays "real-time" (decision D11 in PROJECT_PLAN.md).
+ * This is how the page stays "real-time" (decision D11 in the README).
  *
  * - A new call only starts after the previous one finished, so slow
  *   responses never pile up.

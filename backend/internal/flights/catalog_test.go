@@ -74,7 +74,7 @@ func TestParse_RejectsBadCatalogs(t *testing.T) {
 	}
 }
 
-// The JSON field names are part of the REST contract (PROJECT_PLAN.md 4.3).
+// The JSON field names are part of the REST contract (frontend/src/api/types.ts).
 func TestFlight_JSONFieldNames(t *testing.T) {
 	f, _ := Get("FB101")
 	b, err := json.Marshal(f)
