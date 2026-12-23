@@ -30,6 +30,7 @@ type TemporalClient interface {
 	QueryWorkflow(ctx context.Context, workflowID string, runID string, queryType string, args ...any) (converter.EncodedValue, error)
 	UpdateWorkflow(ctx context.Context, options client.UpdateWorkflowOptions) (client.WorkflowUpdateHandle, error)
 	SignalWorkflow(ctx context.Context, workflowID string, runID string, signalName string, arg any) error
+	CheckHealth(ctx context.Context, request *client.CheckHealthRequest) (*client.CheckHealthResponse, error)
 }
 
 // Server holds the handlers' dependencies.
@@ -63,9 +64,28 @@ func NewServer(tc TemporalClient, holdDuration time.Duration, logger *slog.Logge
 // requestTimeout bounds how long one API call may wait on Temporal.
 const requestTimeout = 15 * time.Second
 
+// healthTimeout bounds the Temporal check in GET /api/health.
+const healthTimeout = 3 * time.Second
+
 // GET /api/health
-func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "testPaymentCodes": s.TestPaymentCodes})
+// Checks that Temporal answers: without it nothing works, so the server
+// reports 503 "unavailable" instead of "ok". Also tells the web app the
+// settings it shows to the user (hold time, test payment codes).
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
+	defer cancel()
+
+	status, temporalState, code := "ok", "up", http.StatusOK
+	if _, err := s.temporal.CheckHealth(ctx, &client.CheckHealthRequest{}); err != nil {
+		s.logger.Warn("Health check: Temporal is not reachable", "error", err)
+		status, temporalState, code = "unavailable", "down", http.StatusServiceUnavailable
+	}
+	writeJSON(w, code, map[string]any{
+		"status":              status,
+		"temporal":            temporalState,
+		"holdDurationSeconds": int(s.holdDuration / time.Second),
+		"testPaymentCodes":    s.TestPaymentCodes,
+	})
 }
 
 // GET /api/flights

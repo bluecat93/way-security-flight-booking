@@ -93,10 +93,11 @@ func mockUpdate(tc *mocks.Client, updateName string, view shared.OrderView, err 
 // ---------------------------------------------------------------------------
 
 func TestHealthAndServerTimeHeader(t *testing.T) {
-	h, _ := newTestServer(t)
+	h, tc := newTestServer(t)
+	tc.On("CheckHealth", mock.Anything, mock.Anything).Return(&client.CheckHealthResponse{}, nil).Once()
 	rec := do(h, "GET", "/api/health", "")
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"status":"ok","testPaymentCodes":false}`, rec.Body.String())
+	assert.JSONEq(t, `{"status":"ok","temporal":"up","holdDurationSeconds":30,"testPaymentCodes":false}`, rec.Body.String())
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 
 	_, err := time.Parse(time.RFC3339Nano, rec.Header().Get("X-Server-Time"))
@@ -105,6 +106,15 @@ func TestHealthAndServerTimeHeader(t *testing.T) {
 	// Also on error responses and on 404s from the router itself.
 	assert.NotEmpty(t, do(h, "GET", "/api/flights/NOPE/seats", "").Header().Get("X-Server-Time"))
 	assert.NotEmpty(t, do(h, "GET", "/api/nope", "").Header().Get("X-Server-Time"))
+}
+
+// When Temporal can't be reached, health says so with a 503 instead of "ok".
+func TestHealth_TemporalDownIs503(t *testing.T) {
+	h, tc := newTestServer(t)
+	tc.On("CheckHealth", mock.Anything, mock.Anything).Return(nil, errors.New("connection refused")).Once()
+	rec := do(h, "GET", "/api/health", "")
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.JSONEq(t, `{"status":"unavailable","temporal":"down","holdDurationSeconds":30,"testPaymentCodes":false}`, rec.Body.String())
 }
 
 // The header is stamped when the response is sent, after slow Temporal calls.

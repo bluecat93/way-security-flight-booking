@@ -14,9 +14,10 @@ const order = (status: string) => ({
 })
 
 /** Fake API: GET /api/flights, GET /api/orders/abc, POST /api/orders. */
-function mockApi(orderStatus: string | null) {
+function mockApi(orderStatus: string | null, holdDurationSeconds = 900) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+    if (url === '/api/health') return json({ status: 'ok', temporal: 'up', holdDurationSeconds, testPaymentCodes: false })
     if (url === '/api/flights') return json(flights)
     if (url === '/api/orders/abc') return orderStatus ? json(order(orderStatus)) : json({ error: { code: 'ORDER_NOT_FOUND', message: 'x' } }, 404)
     if (url === '/api/orders' && init?.method === 'POST') return json({ ...order('CREATED'), orderId: 'new-order', seats: [] }, 201)
@@ -83,5 +84,11 @@ describe('FlightsPage with a booking in progress', () => {
 
     expect(await screen.findAllByRole('button', { name: 'Select seats' })).toHaveLength(2)
     await vi.waitFor(() => expect(getActiveOrderId()).toBeNull())
+  })
+
+  it('shows the hold time from the server settings', async () => {
+    mockApi(null, 120)
+    renderPage()
+    expect(await screen.findByText(/Seats are held for you for 2 minutes\./)).toBeInTheDocument()
   })
 })

@@ -151,8 +151,8 @@ to every order that was holding seats, and those orders end as `CANCELLED` with 
 
 | What | Command | Needs the stack running? |
 |---|---|---|
-| Go unit tests (85) | `cd backend; go test ./...` | No |
-| Frontend tests (44) | `cd frontend; npm test` | No |
+| Go unit tests (86) | `cd backend; go test ./...` | No |
+| Frontend tests (46) | `cd frontend; npm test` | No |
 | Frontend build + lint | `npm run build; npm run lint` | No |
 | API end-to-end tests (10) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `-config config.test.json` |
 | API smoke script (24 checks) | `pwsh scripts/smoke-test.ps1` | Yes, worker + server with `-config config.test.json` |
@@ -252,6 +252,14 @@ The spec leaves some points open. What I chose:
   started fresh; a real deployment would use `GetVersion` or worker versioning.
 - The Temporal dev server stores its data in one local SQLite file (`temporal.db`). That's fine for
   a demo; production would run Temporal on PostgreSQL, MySQL or Cassandra.
+- If Temporal is restarted **without** `--db-filename` (empty database), the flight workflows are
+  gone until the REST server is restarted (it creates them at start-up). In between, creating an
+  order still works but the seat map returns 404 and holding seats fails with 500. Restarting the
+  REST server fixes it (see "Run it"). A real system would recreate a missing flight workflow on
+  demand instead.
+- Each browser remembers only one booking in progress (for the flights page's "Continue booking"
+  banner). Opening another order's link in the same browser replaces it. The other order keeps
+  running and can still be opened from its link.
 
 ## Future work (for a larger project)
 

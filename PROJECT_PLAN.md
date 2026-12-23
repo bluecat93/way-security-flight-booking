@@ -285,7 +285,7 @@ const (
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
-| `GET /api/health` | — | `200 {"status":"ok","testPaymentCodes":false}` | — |
+| `GET /api/health` | — | `200 {"status":"ok","temporal":"up","holdDurationSeconds":900,"testPaymentCodes":false}` | `503` with `"status":"unavailable","temporal":"down"` when Temporal can't be reached |
 | `GET /api/flights` | — | `200 Flight[]` | — |
 | `GET /api/flights/{flightId}/seats` | — | `200 FlightSeatsView` | 404 `FLIGHT_NOT_FOUND` |
 | `POST /api/orders` | `{"flightId":"FB101"}` | `201 OrderView` | 400 `VALIDATION_ERROR`, 404 `FLIGHT_NOT_FOUND` |

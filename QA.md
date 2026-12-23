@@ -18,8 +18,8 @@ Plan and checklist: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 7.
 
 | Level | How to run | Result |
 |---|---|---|
-| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 85 pass (2026-12-22) |
-| Frontend unit tests (seat map, countdown, payment form, status banner, order summary, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 44 pass (2026-12-23) |
+| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 86 pass (2026-12-23) |
+| Frontend unit tests (seat map, countdown, payment form, status banner, order summary, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 46 pass (2026-12-23) |
 | Frontend build + lint | `npm run build`, `npm run lint` | ✅ clean (2026-12-22) |
 | API end-to-end, Go (`integration` tag) | `go test -tags integration -count=1 -v ./integration/...` | ✅ 10 pass (~45 s, 2026-12-22) |
 | API smoke script | `pwsh scripts/smoke-test.ps1` | ✅ 24 checks pass (2026-12-22) |
@@ -45,7 +45,7 @@ restarts).
 | `TestPaymentDeclinedThreeTimes_OrderFails` | `00000` → 3 attempts declined → `FAILED` with "Payment failed after 3 attempts…", seat available again; paying or changing seats afterwards → 409 `INVALID_STATE` | ✅ |
 | `TestPaymentTimesOut` | `99999` → each attempt times out at 10 s → `FAILED` after ~32 s, reason says "no response within 10 seconds", seat available again | ✅ |
 | `TestInvalidInput` | pay before holding → 409; unknown seat → 400 `INVALID_SEAT`; codes `123`, `abcde`, `123456`, empty → 400 `INVALID_PAYMENT_CODE` with attempts still 0; unknown flight/order → 404 | ✅ |
-| `TestHealth` | `/api/health` → 200, `testPaymentCodes: true` | ✅ |
+| `TestHealth` | `/api/health` → 200, `temporal: "up"`, `holdDurationSeconds: 20`, `testPaymentCodes: true` | ✅ (2026-12-22; new fields not yet re-run live) |
 
 ## Durability (`scripts/durability-test.ps1`)
 

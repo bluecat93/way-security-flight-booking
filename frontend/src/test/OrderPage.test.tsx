@@ -21,7 +21,7 @@ const order = (status: OrderStatus, extra: Partial<OrderView> = {}): OrderView =
 function mockApi(current: OrderView, putSeats?: () => Response) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
-    if (url === '/api/health') return json({ status: 'ok', testPaymentCodes: false })
+    if (url === '/api/health') return json({ status: 'ok', temporal: 'up', holdDurationSeconds: 900, testPaymentCodes: false })
     if (url === '/api/flights') return json([flight])
     if (url === '/api/flights/FB101/seats') return json(seatMap)
     if (url === '/api/orders/abc' && init?.method === 'GET') return json(current)

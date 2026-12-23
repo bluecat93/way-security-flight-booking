@@ -194,11 +194,15 @@ func claimSeats(t *testing.T, n int) (flightID string, seats []string) {
 
 func TestHealth(t *testing.T) {
 	var body struct {
-		Status           string `json:"status"`
-		TestPaymentCodes bool   `json:"testPaymentCodes"`
+		Status              string `json:"status"`
+		Temporal            string `json:"temporal"`
+		HoldDurationSeconds int    `json:"holdDurationSeconds"`
+		TestPaymentCodes    bool   `json:"testPaymentCodes"`
 	}
 	require.Equal(t, http.StatusOK, call(t, "GET", "/health", nil, &body))
 	assert.Equal(t, "ok", body.Status)
+	assert.Equal(t, "up", body.Temporal)
+	assert.Equal(t, 20, body.HoldDurationSeconds, "config.test.json holds seats for 20 s")
 	// The payment tests below use 00000 and 99999, so they need the codes on.
 	assert.True(t, body.TestPaymentCodes, "start the worker and server with -config config.test.json")
 }

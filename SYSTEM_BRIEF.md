@@ -155,7 +155,7 @@ Base `http://localhost:8080/api`. Errors are always `{"error":{"code","message",
 
 | Method & path | Temporal call | Success | Notable errors |
 |---|---|---|---|
-| `GET /health` | — | 200 `{"status":"ok","testPaymentCodes":bool}` | — |
+| `GET /health` | — | 200 `{"status":"ok","temporal":"up","holdDurationSeconds":900,"testPaymentCodes":bool}` | 503 `"status":"unavailable","temporal":"down"` when Temporal can't be reached |
 | `GET /flights` | none (embedded catalog) | 200 | — |
 | `GET /flights/{id}/seats` | Query `get-seats` on `flight-{id}` | 200 | 404 `FLIGHT_NOT_FOUND` |
 | `POST /orders` `{"flightId"}` | Start `OrderWorkflow` `order-<uuid>` | 201 + `OrderView` | 400, 404 |
@@ -257,12 +257,12 @@ cd frontend; npm install; npm run dev                         # http://localhost
 
 | Check | Command | Expected |
 |---|---|---|
-| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (85 tests) |
+| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (86 tests) |
 | Static checks | `cd backend; gofmt -l . ; go vet ./...` | no output |
 | Integration (needs the stack with `-config config.test.json`) | `cd backend; go test -tags integration -count=1 ./integration` | 10/10 pass, ~45 s |
 | API smoke test (needs worker and server with `-config config.test.json`) | `pwsh scripts/smoke-test.ps1` | 24 PASS, 0 failures |
 | Durability (needs the server with `-config config.test.json` and **no** other worker running; the script starts its own with the same file) | `pwsh scripts/durability-test.ps1` | 7 PASS (incl. "reading the order fails (5xx) while no worker runs") |
-| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 44 tests pass; lint and build clean |
+| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 46 tests pass; lint and build clean |
 | Temporal UI | http://localhost:8233 | `flight-*` running; one `order-*` per order with its event history |
 
 **Caution:** the debug reset and the integration tests share the same Temporal data. Don't press

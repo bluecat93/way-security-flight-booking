@@ -10,6 +10,14 @@ export function formatDeparture(iso: string): string {
   })
 }
 
+/** 900 → "15 minutes", 60 → "1 minute", 20 → "20 seconds". */
+export function formatDuration(totalSeconds: number): string {
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
+  return totalSeconds >= 60 && totalSeconds % 60 === 0
+    ? plural(totalSeconds / 60, 'minute')
+    : plural(totalSeconds, 'second')
+}
+
 /** Turns any thrown value into a message for the user. */
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Something went wrong. Please try again.'

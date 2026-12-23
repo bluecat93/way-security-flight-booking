@@ -4,7 +4,7 @@ import { api } from '../api/client'
 import { isTerminal, type Flight, type OrderView } from '../api/types'
 import { clearActiveOrderId, getActiveOrderId, setActiveOrderId } from '../activeOrder'
 import { DebugReset } from '../components/DebugReset'
-import { errorMessage, formatDeparture } from '../format'
+import { errorMessage, formatDeparture, formatDuration } from '../format'
 
 /** Home page: pick a flight. Booking creates an order and opens its page. */
 export function FlightsPage() {
@@ -14,9 +14,12 @@ export function FlightsPage() {
   const [creating, setCreating] = useState<string | null>(null)
   // A booking this browser started and hasn't finished yet, if any.
   const [activeOrder, setActiveOrder] = useState<OrderView | null>(null)
+  // The server's seat hold time (from its config file), once known.
+  const [holdSeconds, setHoldSeconds] = useState<number | null>(null)
 
   useEffect(() => {
     api.listFlights().then(setFlights, (err) => setError(errorMessage(err)))
+    api.health().then((h) => setHoldSeconds(h.holdDurationSeconds), () => {})
 
     const activeId = getActiveOrderId()
     if (activeId) {
@@ -51,7 +54,10 @@ export function FlightsPage() {
   return (
     <>
       <h1>Choose a flight</h1>
-      <p className="muted">Pick a flight, choose your seats, and pay. Seats are held for you for 15 minutes.</p>
+      <p className="muted">
+        Pick a flight, choose your seats, and pay.
+        {holdSeconds ? ` Seats are held for you for ${formatDuration(holdSeconds)}.` : ''}
+      </p>
 
       {activeOrder && (
         <section className="banner banner-info" aria-label="Booking in progress">
