@@ -49,6 +49,13 @@ beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('OrderPage', () => {
+  it('shows "Hold these seats" (not "Release all seats") on a new order with no seats', async () => {
+    mockApi(order('CREATED'))
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Hold these seats' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Release all seats' })).not.toBeInTheDocument()
+  })
+
   it('explains which seats were taken when holding fails with SEAT_UNAVAILABLE', async () => {
     mockApi(order('CREATED'), () =>
       new Response(
@@ -112,5 +119,17 @@ describe('OrderPage', () => {
     // The order is finished, so no more polling: wait longer than one poll interval.
     await new Promise((r) => setTimeout(r, 1500))
     await waitFor(() => expect(orderCalls(fetchMock)).toBe(1))
+  })
+
+  it('keeps the seat map live after the order is confirmed', async () => {
+    const fetchMock = mockApi(order('CONFIRMED', { seats: ['1A'] }))
+    renderPage()
+    await screen.findByLabelText('Order summary')
+
+    // The order is finished, but other travellers can still change the flight's
+    // seats, so the seat map keeps refreshing (every 2 s).
+    const seatCalls = () => fetchMock.mock.calls.filter(([url]) => url === '/api/flights/FB101/seats').length
+    await waitFor(() => expect(seatCalls()).toBeGreaterThanOrEqual(2), { timeout: 3500 })
+    expect(orderCalls(fetchMock)).toBe(1)
   })
 })

@@ -42,7 +42,19 @@ describe('PaymentForm', () => {
     expect(screen.getByText('Any 5 digits. Up to 3 attempts.')).toBeInTheDocument()
 
     rerender(<PaymentForm canPay pending={false} payment={payment} onSubmit={() => {}} testCodes />)
-    expect(screen.getByText(/11111 always succeeds/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '11111' })).toBeInTheDocument()
+    expect(screen.getByText('Always succeeds')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '00000' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '99999' })).toBeInTheDocument()
+  })
+
+  it('fills in a test code when it is clicked', () => {
+    const onSubmit = vi.fn()
+    render(<PaymentForm canPay pending={false} payment={payment} onSubmit={onSubmit} testCodes />)
+    fireEvent.click(screen.getByRole('button', { name: '00000' }))
+    expect(screen.getByLabelText('5-digit payment code')).toHaveValue('00000')
+    fireEvent.click(screen.getByRole('button', { name: 'Pay now' }))
+    expect(onSubmit).toHaveBeenCalledWith('00000')
   })
 
   it('shows attempt progress and the last error while paying', () => {

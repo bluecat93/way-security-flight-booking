@@ -59,18 +59,15 @@ export function OrderPage() {
     else setActiveOrderId(loadedOrderId)
   }, [loadedOrderId, finished])
 
-  // Poll the seat map every 2 s (others' holds appear and disappear).
+  // Poll the seat map every 2 s while the page is open (others' holds appear
+  // and disappear). This keeps going after the order is finished: the order
+  // can't change any more, but the flight's seats still do.
   const flightId = order?.flightId
   const seatsPoll = usePolling(
     useCallback(() => api.getFlightSeats(flightId ?? ''), [flightId]),
     SEATS_POLL_MS,
-    Boolean(flightId) && !finished,
+    Boolean(flightId),
   )
-  // One last seat refresh when the order finishes, so the map shows the final state.
-  const refreshSeats = seatsPoll.refresh
-  useEffect(() => {
-    if (finished && flightId) refreshSeats()
-  }, [finished, flightId, refreshSeats])
 
   if (orderPoll.error instanceof ApiError && orderPoll.error.code === 'ORDER_NOT_FOUND') {
     return (
@@ -168,7 +165,7 @@ export function OrderPage() {
               >
                 {saving
                   ? 'Saving…'
-                  : selection.length === 0
+                  : selection.length === 0 && order.seats.length > 0
                     ? 'Release all seats'
                     : order.seats.length === 0
                       ? 'Hold these seats'

@@ -433,7 +433,7 @@ func (a *Activities) SendConfirmation(ctx, SendConfirmationInput) error
 ### 5.5 Frontend
 - **FlightsPage (`/`)**: list of flights (route, time, aircraft) → "Book" → `POST /api/orders` → navigate to `/orders/:orderId`.
 - **OrderPage (`/orders/:orderId`)** — refresh-safe (all state comes from the server):
-  - Polls `GET /api/orders/:id` every 1 s until a terminal status; polls seats every 2 s.
+  - Polls `GET /api/orders/:id` every 1 s until a terminal status; polls seats every 2 s for as long as the page is open (the flight's seats still change after the order is finished).
   - **SeatMap:** grid rows 1..N, letters with aisle gap. Seat colours: available / **my selection (draft)** / held by me / held by others / booked. Clicking edits a *local draft*; button **"Hold these seats"** / **"Update seats"** / **"Release all seats"** (everything unselected) → `PUT seats`. Disabled while paying/terminal.
   - **CountdownTimer:** `mm:ss` from `holdExpiresAt` corrected by `X-Server-Time`; ticks every 250 ms; turns red under 1 min; shows "Stopped" during payment.
   - **OrderSummary:** flight, seats, status badge.

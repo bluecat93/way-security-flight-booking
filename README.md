@@ -152,7 +152,7 @@ to every order that was holding seats, and those orders end as `CANCELLED` with 
 | What | Command | Needs the stack running? |
 |---|---|---|
 | Go unit tests (85) | `cd backend; go test ./...` | No |
-| Frontend tests (41) | `cd frontend; npm test` | No |
+| Frontend tests (44) | `cd frontend; npm test` | No |
 | Frontend build + lint | `npm run build; npm run lint` | No |
 | API end-to-end tests (10) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `-config config.test.json` |
 | API smoke script (24 checks) | `pwsh scripts/smoke-test.ps1` | Yes, worker + server with `-config config.test.json` |

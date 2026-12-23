@@ -5,6 +5,13 @@ const CODE_PATTERN = /^\d{5}$/
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
+/** The debug payment codes (only work when the server has PAYMENT_TEST_CODES on). */
+const TEST_CODES = [
+  { code: '11111', result: 'Always succeeds' },
+  { code: '00000', result: 'Always declined → order fails' },
+  { code: '99999', result: 'Times out (10 s per attempt)' },
+] as const
+
 interface PaymentFormProps {
   /** Whether payment is possible now (seats held, no change in progress). */
   canPay: boolean
@@ -74,10 +81,31 @@ export function PaymentForm({ canPay, pending, payment, onSubmit, submitting = f
           ? 'The code must be exactly 5 digits.'
           : !canPay
             ? 'Hold your seats first, then you can pay.'
-            : testCodes
-              ? 'Test codes: 11111 always succeeds · 00000 always declines · 99999 times out'
-              : `Any 5 digits. Up to ${payment.maxAttempts} attempts.`}
+            : `Any 5 digits. Up to ${payment.maxAttempts} attempts.`}
       </p>
+      {testCodes && (
+        <div className="test-codes" aria-label="Test payment codes">
+          <p className="test-codes-title">
+            Test codes <span className="muted">(debugging, click to fill in)</span>
+          </p>
+          <ul>
+            {TEST_CODES.map((t) => (
+              <li key={t.code}>
+                <button
+                  type="button"
+                  className="test-code mono"
+                  disabled={!canPay || submitting}
+                  onClick={() => setCode(t.code)}
+                >
+                  {t.code}
+                </button>
+                <span>{t.result}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">Any other code: normal 15% decline chance.</p>
+        </div>
+      )}
     </form>
   )
 }

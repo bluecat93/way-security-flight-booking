@@ -262,7 +262,7 @@ cd frontend; npm install; npm run dev                         # http://localhost
 | Integration (needs the stack with `-config config.test.json`) | `cd backend; go test -tags integration -count=1 ./integration` | 10/10 pass, ~45 s |
 | API smoke test (needs worker and server with `-config config.test.json`) | `pwsh scripts/smoke-test.ps1` | 24 PASS, 0 failures |
 | Durability (needs the server with `-config config.test.json` and **no** other worker running; the script starts its own with the same file) | `pwsh scripts/durability-test.ps1` | 7 PASS (incl. "reading the order fails (5xx) while no worker runs") |
-| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 41 tests pass; lint and build clean |
+| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 44 tests pass; lint and build clean |
 | Temporal UI | http://localhost:8233 | `flight-*` running; one `order-*` per order with its event history |
 
 **Caution:** the debug reset and the integration tests share the same Temporal data. Don't press
