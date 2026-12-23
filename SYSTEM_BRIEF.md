@@ -212,13 +212,13 @@ Test names are exact Go/Vitest test names. Paths are relative to the repo root.
   `TestOrder_ClearedByDebugReset_WhileHoldingSeats`, `TestOrder_ClearedByDebugReset_DuringPayment`,
   `TestDebugReset`). It is unauthenticated: a known limitation for a demo.
 - **Test hooks**: payment codes `11111` (always succeeds), `00000` (always declined), `99999`
-  (never answers → timeouts), **only when `PAYMENT_TEST_CODES` is `"true"`** (off by default; the UI
+  (never answers → timeouts), **only when `PAYMENT_TEST_CODES` is `"true"`** (off by default, but `config.json` turns them on for debugging; the UI
   only mentions them when `GET /api/health` says they're on).
 - **Config files** (the only source of settings; no environment variables): `HOLD_DURATION`,
   `PAYMENT_FAILURE_RATE`, `PAYMENT_MIN_DELAY`, `PAYMENT_MAX_DELAY`, `PAYMENT_TEST_CODES`,
   `TEMPORAL_ADDRESS`, `API_PORT`. `backend/config.json` holds the assignment's values (15 min hold,
-  15% failures, test codes off) and is used by default; `backend/config.test.json` (20 s hold, test
-  codes on) is for the integration, smoke and durability tests; `-config <file>` on the worker and
+  15% failures, test codes on for debugging) and is used by default; `backend/config.test.json` (20 s
+  hold, test codes on) is for the integration, smoke and durability tests; `-config <file>` on the worker and
   the server chooses the file. Missing default file → built-in defaults; missing `-config` file,
   unknown setting or bad value → the program refuses to start (`shared/config.go`; tests
   `TestLoadConfig_*`, `TestReadConfigFile*`, `TestRepositoryConfigFile`,

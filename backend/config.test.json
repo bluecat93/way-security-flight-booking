@@ -1,5 +1,5 @@
 {
-  "_comment": "Settings for the automated tests (integration, smoke and durability). Start the worker and the server with -config config.test.json. Only two values differ from config.json: a 20-second hold, so expiry can be tested quickly, and the test payment codes turned on.",
+  "_comment": "Settings for the automated tests (integration, smoke and durability). Start the worker and the server with -config config.test.json. Only the hold differs from config.json: 20 seconds, so expiry can be tested quickly. The test payment codes are on here too (the tests need them).",
 
   "HOLD_DURATION": "20s",
   "PAYMENT_TEST_CODES": "true",

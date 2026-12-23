@@ -154,14 +154,18 @@ func TestLoadConfig_BadValueInFileIsAnError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// The config.json in the repository holds the assignment's values.
+// The config.json in the repository holds the assignment's values, with the
+// test payment codes turned on for debugging (the built-in default stays off).
 func TestRepositoryConfigFile(t *testing.T) {
 	cfg, _, err := LoadConfig(filepath.Join("..", "..", DefaultConfigFile), true)
 	require.NoError(t, err)
 	assert.Equal(t, 15*time.Minute, cfg.HoldDuration)
 	assert.Equal(t, 0.15, cfg.PaymentFailureRate)
-	assert.False(t, cfg.PaymentTestCodes)
-	assert.Equal(t, DefaultConfig(), cfg, "the file matches the built-in defaults")
+	assert.True(t, cfg.PaymentTestCodes)
+
+	want := DefaultConfig()
+	want.PaymentTestCodes = true
+	assert.Equal(t, want, cfg, "everything else matches the built-in defaults")
 }
 
 // config.test.json (used by the integration, smoke and durability tests)

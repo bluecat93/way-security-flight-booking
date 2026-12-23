@@ -12,7 +12,8 @@
   "PAYMENT_MAX_DELAY": "3000ms",
 
   "_PAYMENT_TEST_CODES": "true turns on the test codes 11111 (succeeds), 00000 (declined), 99999 (times out). Set it in both processes: the worker uses it, the server tells the web app.",
-  "PAYMENT_TEST_CODES": "false",
+  "_PAYMENT_TEST_CODES_NOTE": "DEBUGGING: on here so reviewers can try every payment outcome on demand. Any other code still uses the 15% random failure. A real deployment must set this to false, or anyone could bypass payment with 11111.",
+  "PAYMENT_TEST_CODES": "true",
 
   "TEMPORAL_ADDRESS": "localhost:7233",
   "API_PORT": "8080"

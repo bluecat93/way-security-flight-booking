@@ -91,7 +91,8 @@ and delete `temporal.db`. After restarting Temporal, restart the REST server too
 flight workflows when it starts.
 
 This runs with the assignment's settings from `backend/config.json`: a 15-minute hold and the
-normal 15% payment simulation, with the test payment codes off. To run with other settings, start
+normal 15% payment simulation. The test payment codes (below) are on for debugging; any other
+code goes through the 15% simulation. To run with other settings, start
 both programs with `-config <file>` (see below).
 
 ### Settings: config files
@@ -101,8 +102,8 @@ the only source of settings. To change one, edit the file and restart both progr
 
 | File | Used for | Values |
 |---|---|---|
-| [`backend/config.json`](backend/config.json) | Normal runs (used when `-config` isn't given) | The assignment's: 15-minute hold, 15% failures, test codes off |
-| [`backend/config.test.json`](backend/config.test.json) | The integration, smoke and durability tests | Same, but a 20-second hold and the test payment codes on |
+| [`backend/config.json`](backend/config.json) | Normal runs (used when `-config` isn't given) | The assignment's: 15-minute hold, 15% failures. Test codes on for debugging (set `false` for a real deployment) |
+| [`backend/config.test.json`](backend/config.test.json) | The integration, smoke and durability tests | Same, but a 20-second hold |
 | `backend/config.local.json` (git-ignored, create it yourself) | Your own demo settings, e.g. a 2-minute hold | Anything |
 
 `-config <file>` chooses the file, e.g. `go run ./cmd/server -config config.test.json` (pass the
@@ -123,7 +124,7 @@ so changing them should take a reviewed code change, not a config edit.
 | `PAYMENT_MIN_DELAY` / `PAYMENT_MAX_DELAY` | `500ms` / `3s` | worker | Simulated payment processing time |
 | `TEMPORAL_ADDRESS` | `localhost:7233` | both | Temporal server |
 | `API_PORT` | `8080` | server | REST port |
-| `PAYMENT_TEST_CODES` | `false` | worker + server | Turns on the test payment codes below (the server only uses it to tell the web app) |
+| `PAYMENT_TEST_CODES` | `false` | worker + server | Turns on the test payment codes below (the server only uses it to tell the web app). `config.json` sets it to `true` for debugging |
 
 For a demo, create `backend/config.local.json`, for example
 `{"HOLD_DURATION": "2m", "PAYMENT_TEST_CODES": "true"}`, and start both programs with
@@ -179,7 +180,7 @@ are in [QA.md](QA.md).
 | D12 | No database, no login, no real payment provider | Out of scope; Temporal holds all state |
 | D13 | Vite + React + TypeScript, hand-built seat map, plain CSS | Seat status comes from our backend; a seat-map library would fight that. Fewer dependencies to explain |
 | D14 | Go standard library `net/http` for REST | Go 1.22 routing is enough; nothing extra to learn or explain |
-| D15 | Test hooks: a test config file (`config.test.json`, chosen with `-config`) and magic payment codes, the codes only when `PAYMENT_TEST_CODES` is `"true"` | Expiry, failure and timeout can be shown in seconds instead of minutes, while a normal run always uses the real 15% simulation |
+| D15 | Test hooks: a test config file (`config.test.json`, chosen with `-config`) and magic payment codes, the codes only when `PAYMENT_TEST_CODES` is `"true"` | Expiry, failure and timeout can be shown in seconds instead of minutes, while any other code always uses the real 15% simulation. `config.json` turns the codes on for debugging; a real deployment would turn them off, since `11111` skips payment |
 
 Full reasoning: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 2.
 
