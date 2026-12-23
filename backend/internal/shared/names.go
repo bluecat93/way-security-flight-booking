@@ -59,7 +59,9 @@ const (
 	SignalOrderCleared = "order-cleared"
 )
 
-// Timing rules from the spec.
+// Timing rules from the spec. They are constants, not config settings, because
+// they are requirements: changing them should take a reviewed code change.
+// (The hold time is also a config setting, so tests don't wait 15 minutes.)
 const (
 	// DefaultHoldDuration is how long seats stay held without any change.
 	DefaultHoldDuration = 15 * time.Minute

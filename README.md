@@ -113,7 +113,8 @@ values stop the program with an error. Keys starting with `_` are comments. The 
 which file was used (`configFile=...`).
 
 The spec rules (10 seconds per payment attempt, 3 attempts) are fixed in the code on purpose
-(`shared/names.go`); they aren't settings.
+(`shared/names.go`); they aren't settings. They are requirements that never differ between runs,
+so changing them should take a reviewed code change, not a config edit.
 
 | Setting | Default | Used by | Meaning |
 |---|---|---|---|
