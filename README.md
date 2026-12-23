@@ -277,9 +277,11 @@ The spec leaves some points open. What I chose:
 
 ## Demo script (~5 minutes)
 
+<!-- The demo runs with the normal settings (config.json, 15-minute hold). For a shorter hold, e.g. to show expiry
+     without waiting 15 minutes, start the worker and server with `-config config.local.json` (see Settings). -->
+
 1. Show the architecture diagram above and the two workflows in the Temporal UI (http://localhost:8233).
-2. Start the worker and server with `-config config.local.json` (2-minute hold, test codes on; see Settings). Book FB101 in two browser windows (one normal, one
-   private) and try the same seat → the second gets "just got taken by someone else".
+2. Book FB101 in two browser windows (one normal, one private) and try the same seat → the second gets "just got taken by someone else".
 3. Change seats → the timer restarts. Open the order in the Temporal UI and show the history
    (updates, activities, timer).
 4. Pay with `00000` → "Attempt 1 of 3 … 2 … 3", then the order fails with a clear message and the

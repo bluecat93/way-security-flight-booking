@@ -637,7 +637,9 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 | R9 order = one workflow | WP3 | all | Temporal UI check M11 |
 | R10 internal inventory | WP1 | race test | — |
 
-### 7.3 Manual QA checklist (run with a 2-minute hold unless stated)
+### 7.3 Manual QA checklist
+<!-- Runs with the normal settings (15-minute hold). A shorter hold can be used to see expiry sooner: start the
+     worker and server with `-config config.local.json` (README "Settings"). -->
 | # | Scenario | Expected |
 |---|---|---|
 | M1 | Open app, list flights, book FB101 | Order page opens, status `CREATED`, timer running |
