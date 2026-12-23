@@ -170,6 +170,42 @@ func TestOrder_SeatChangeResetsTimer_ThenExpiresAndReleases(t *testing.T) {
 	assert.Equal(t, 25*time.Minute, h.elapsed())
 }
 
+// Clearing the selection (an empty seat list) releases all the seats: the
+// flight gets an empty hold, the order goes back to CREATED with no seats,
+// the timer restarts, and paying is blocked until seats are picked again.
+func TestOrder_ClearingAllSeats_ReleasesThemAndBlocksPayment(t *testing.T) {
+	h := newOrderHarness(t)
+	var holds [][]string
+	h.env.OnActivity(acts.HoldSeats, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, in shared.HoldSeatsActivityInput) error {
+			holds = append(holds, in.SeatIDs)
+			return nil
+		}).Twice()
+	// The order holds nothing when it expires, so no release signal is sent.
+	h.env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Never()
+
+	var clear, payAfter *updateResult
+	var cleared shared.OrderView
+	h.at(1*time.Minute, func() { h.setSeats("1A", "1B") })
+	h.at(5*time.Minute, func() { clear = h.setSeats() })
+	h.at(5*time.Minute+time.Second, func() { cleared = h.query() })
+	h.at(6*time.Minute, func() { payAfter = h.pay("12345") })
+
+	final := h.run()
+
+	require.True(t, clear.completed)
+	assert.NoError(t, clear.err)
+	require.Len(t, holds, 2)
+	assert.Empty(t, holds[1], "the flight is asked to hold nothing, which frees 1A and 1B")
+	assert.Equal(t, shared.OrderCreated, cleared.Status)
+	assert.Empty(t, cleared.Seats)
+	assert.Equal(t, 20*time.Minute, expiresAt(cleared), "timer restarted at minute 5")
+	assert.Equal(t, shared.ErrInvalidState, errorType(payAfter.rejected), "no seats → can't pay")
+
+	assert.Equal(t, shared.OrderExpired, final.Status)
+	assert.Equal(t, 20*time.Minute, h.elapsed())
+}
+
 func TestOrder_SeatUnavailable_IsPassedThroughAndStateUnchanged(t *testing.T) {
 	h := newOrderHarness(t)
 	h.env.OnActivity(acts.HoldSeats, mock.Anything, mock.Anything).Return(
@@ -200,9 +236,8 @@ func TestOrder_ValidatorsRejectBadRequests(t *testing.T) {
 	h.holdSeatsOK().Once()
 	h.expectFlightSignal(shared.SignalReleaseSeats).Once()
 
-	var emptySeats, payTooEarly, short, letters, long *updateResult
+	var payTooEarly, short, letters, long *updateResult
 	var after shared.OrderView
-	h.at(1*time.Minute, func() { emptySeats = h.setSeats() })
 	h.at(2*time.Minute, func() { payTooEarly = h.pay("12345") }) // no seats yet
 	h.at(3*time.Minute, func() { h.setSeats("1A") })
 	h.at(4*time.Minute, func() { short = h.pay("1234") })
@@ -211,7 +246,6 @@ func TestOrder_ValidatorsRejectBadRequests(t *testing.T) {
 	h.at(7*time.Minute, func() { after = h.query() })
 	h.run()
 
-	assert.Equal(t, shared.ErrInvalidSeat, errorType(emptySeats.rejected))
 	assert.Equal(t, shared.ErrInvalidState, errorType(payTooEarly.rejected))
 	for _, r := range []*updateResult{short, letters, long} {
 		assert.Equal(t, shared.ErrInvalidPaymentCode, errorType(r.rejected))

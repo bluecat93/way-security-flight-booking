@@ -18,10 +18,10 @@ Plan and checklist: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 7.
 
 | Level | How to run | Result |
 |---|---|---|
-| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 82 pass (2026-12-22) |
-| Frontend unit tests (seat map, countdown, payment form, status banner, order summary, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 40 pass (2026-12-22) |
+| Go unit tests (workflows on Temporal's time-skipping test env, activities, HTTP handlers, config, flight catalog) | `cd backend; go test -count=1 ./...` | ✅ 85 pass (2026-12-22) |
+| Frontend unit tests (seat map, countdown, payment form, status banner, order summary, order page, debug reset, API client, flights page) | `cd frontend; npm test` | ✅ 41 pass (2026-12-22) |
 | Frontend build + lint | `npm run build`, `npm run lint` | ✅ clean (2026-12-22) |
-| API end-to-end, Go (`integration` tag) | `go test -tags integration -count=1 -v ./integration/...` | ✅ 9 pass (~45 s, 2026-12-22) |
+| API end-to-end, Go (`integration` tag) | `go test -tags integration -count=1 -v ./integration/...` | ✅ 10 pass (~45 s, 2026-12-22) |
 | API smoke script | `pwsh scripts/smoke-test.ps1` | ✅ 24 checks pass (2026-12-22) |
 | Durability: kill/restart the worker | `pwsh scripts/durability-test.ps1` | ✅ 7 checks pass (2026-12-22) |
 | Manual browser checklist | below | ✅ 12 pass, M7/M8 to repeat after the change (⏳), 1 not run (M14) |
@@ -40,6 +40,7 @@ restarts).
 | `TestRaceForTheSameSeat` | 5 orders ask for the same seat at the same moment → exactly 1 × 200, 4 × 409 `SEAT_UNAVAILABLE` | ✅ |
 | `TestConflictIsAllOrNothing` | asking for one taken + one free seat → 409 naming only the taken seat; the free one is **not** held | ✅ |
 | `TestSeatChangeFreesOldSeatsAndResetsTimer` | new seat held, old seat available and takeable by another order, `holdExpiresAt` moved later | ✅ |
+| `TestClearingAllSeats` | an empty seat list → 200, order `CREATED` with no seats, both seats available again, paying → 409 `INVALID_STATE` | ✅ |
 | `TestHoldExpires` | 20 s hold → `EXPIRED` with reason, seat available, paying afterwards → 409 | ✅ |
 | `TestPaymentDeclinedThreeTimes_OrderFails` | `00000` → 3 attempts declined → `FAILED` with "Payment failed after 3 attempts…", seat available again; paying or changing seats afterwards → 409 `INVALID_STATE` | ✅ |
 | `TestPaymentTimesOut` | `99999` → each attempt times out at 10 s → `FAILED` after ~32 s, reason says "no response within 10 seconds", seat available again | ✅ |

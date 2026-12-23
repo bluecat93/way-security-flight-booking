@@ -162,9 +162,8 @@ func (o *orderState) validateSetSeats(_ workflow.Context, req shared.SetSeatsReq
 		return appError(shared.ErrInvalidState, fmt.Sprintf("seats can't be changed when the order is %s", o.view.Status))
 	case o.busy:
 		return appError(shared.ErrBusy, "another seat change is still in progress, try again")
-	case len(req.SeatIDs) == 0:
-		return appError(shared.ErrInvalidSeat, "select at least one seat")
 	}
+	// An empty list is allowed: it releases all the order's seats.
 	return nil
 }
 
@@ -205,6 +204,11 @@ func (o *orderState) handleSetSeats(ctx workflow.Context, req shared.SetSeatsReq
 
 	o.view.Seats = append([]string{}, req.SeatIDs...)
 	o.view.Status = shared.OrderSeatsHeld
+	if len(o.view.Seats) == 0 {
+		// All seats released: back to "no seats yet", so paying is blocked
+		// until the user picks seats again.
+		o.view.Status = shared.OrderCreated
+	}
 	o.restartTimer(ctx) // requirement: timer refreshes on seat updates
 	o.seatsChanged = true
 	return o.snapshot(), nil

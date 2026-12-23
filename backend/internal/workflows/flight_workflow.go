@@ -151,9 +151,7 @@ func (s *flightState) validateHold(req shared.HoldSeatsRequest) error {
 	if req.OrderID == "" {
 		return invalidSeat("orderId is required")
 	}
-	if len(req.SeatIDs) == 0 {
-		return invalidSeat("select at least one seat")
-	}
+	// An empty list is allowed: hold then releases all the order's seats.
 	seen := map[string]bool{}
 	for _, id := range req.SeatIDs {
 		if _, ok := s.seats[id]; !ok {
@@ -167,9 +165,10 @@ func (s *flightState) validateHold(req shared.HoldSeatsRequest) error {
 	return nil
 }
 
-// hold makes the order hold exactly these seats. All or nothing: if any seat
-// belongs to another order, nothing changes and the conflicting seats are
-// returned in a SeatUnavailable error.
+// hold makes the order hold exactly these seats (an empty list releases all
+// the seats it holds). All or nothing: if any seat belongs to another order,
+// nothing changes and the conflicting seats are returned in a SeatUnavailable
+// error.
 func (s *flightState) hold(orderID string, seatIDs []string) error {
 	var conflicts []string
 	for _, id := range seatIDs {

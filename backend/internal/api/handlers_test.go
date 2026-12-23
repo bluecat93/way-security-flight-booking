@@ -219,6 +219,15 @@ func TestSetSeats_OK(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
 
+// An empty list is a valid request (it releases all the order's seats), so
+// the server passes it on to the workflow instead of rejecting it.
+func TestSetSeats_EmptyListIsPassedOn(t *testing.T) {
+	h, tc := newTestServer(t)
+	mockUpdate(tc, shared.UpdateSetSeats, sampleOrder, nil)
+	rec := do(h, "PUT", "/api/orders/abc/seats", `{"seats":[]}`)
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
 func TestSetSeats_MissingField(t *testing.T) {
 	h, _ := newTestServer(t)
 	rec := do(h, "PUT", "/api/orders/abc/seats", `{}`)

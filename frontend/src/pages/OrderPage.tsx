@@ -163,15 +163,24 @@ export function OrderPage() {
               <button
                 type="button"
                 className="button button-primary"
-                disabled={!selectionChanged || selection.length === 0 || saving}
+                disabled={!selectionChanged || saving}
                 onClick={saveSeats}
               >
-                {saving ? 'Saving…' : order.seats.length === 0 ? 'Hold these seats' : 'Update seats'}
+                {saving
+                  ? 'Saving…'
+                  : selection.length === 0
+                    ? 'Release all seats'
+                    : order.seats.length === 0
+                      ? 'Hold these seats'
+                      : 'Update seats'}
               </button>
             )}
           </div>
           {editable && selectionChanged && selection.length > 0 && (
             <p className="muted small">Selected: {selection.join(', ')} — not held until you save.</p>
+          )}
+          {editable && selectionChanged && selection.length === 0 && (
+            <p className="muted small">No seats selected — saving releases {order.seats.join(', ')}.</p>
           )}
           {flight && seatsPoll.data ? (
             <SeatMap

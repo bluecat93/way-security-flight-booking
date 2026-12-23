@@ -103,6 +103,9 @@ func getOrder(t *testing.T, id string) order {
 func setSeats(t *testing.T, id string, seats ...string) (int, apiErr) {
 	t.Helper()
 	var e apiErr
+	if seats == nil {
+		seats = []string{} // send [] (release all), not null
+	}
 	status := call(t, "PUT", "/orders/"+id+"/seats", map[string][]string{"seats": seats}, &e)
 	return status, e
 }
@@ -320,6 +323,32 @@ func TestSeatChangeFreesOldSeatsAndResetsTimer(t *testing.T) {
 	other := createOrder(t, flight)
 	status, _ = setSeats(t, other.OrderID, a)
 	assert.Equal(t, http.StatusOK, status)
+}
+
+// Clearing the selection releases every seat, the order goes back to
+// CREATED, and it can't be paid until seats are picked again.
+func TestClearingAllSeats(t *testing.T) {
+	t.Parallel()
+	flight, seats := claimSeats(t, 2)
+
+	o := createOrder(t, flight)
+	status, _ := setSeats(t, o.OrderID, seats...)
+	require.Equal(t, http.StatusOK, status)
+
+	status, _ = setSeats(t, o.OrderID)
+	require.Equal(t, http.StatusOK, status)
+	after := getOrder(t, o.OrderID)
+	assert.Equal(t, "CREATED", after.Status)
+	assert.Empty(t, after.Seats)
+	assert.NotNil(t, after.HoldExpiresAt, "the timer keeps running")
+
+	statuses := seatStatuses(t, flight)
+	for _, s := range seats {
+		assert.Equal(t, "available", statuses[s])
+	}
+	status, e := pay(t, o.OrderID, "11111")
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "INVALID_STATE", e.Error.Code)
 }
 
 // Not paying in time: the order expires and the seats go back on sale.

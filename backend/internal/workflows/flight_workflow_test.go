@@ -185,9 +185,25 @@ func TestFlight_ReholdReplacesPreviousSelection(t *testing.T) {
 	assertStatus(t, afterSubset, shared.SeatAvailable, "2A", "2C")
 }
 
+// An empty hold releases every seat the order holds, and only its own.
+func TestFlight_EmptyHoldReleasesAllTheOrdersSeats(t *testing.T) {
+	h := newFlightHarness(t)
+	var clear *updateResult
+	var after map[string]shared.SeatView
+	h.step(func() { h.hold("order-1", "1A", "1B") })
+	h.step(func() { h.hold("order-2", "2A") })
+	h.step(func() { clear = h.hold("order-1") })
+	h.step(func() { after = h.seats() })
+	h.run()
+
+	require.True(t, clear.completed)
+	assert.NoError(t, clear.err)
+	assertStatus(t, after, shared.SeatAvailable, "1A", "1B")
+	assertStatus(t, after, shared.SeatHeld, "2A")
+}
+
 func TestFlight_ValidatorRejectsBadRequests(t *testing.T) {
 	cases := map[string]shared.HoldSeatsRequest{
-		"empty list":     {OrderID: "order-1", SeatIDs: nil},
 		"unknown seat":   {OrderID: "order-1", SeatIDs: []string{"1A", "11A"}},
 		"duplicate seat": {OrderID: "order-1", SeatIDs: []string{"1A", "1A"}},
 		"no order id":    {OrderID: "", SeatIDs: []string{"1A"}},

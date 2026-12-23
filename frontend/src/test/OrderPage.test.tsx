@@ -67,6 +67,22 @@ describe('OrderPage', () => {
     expect(screen.getByText(/Selected: 1A —/)).toBeInTheDocument()
   })
 
+  it('lets the user release all held seats by unselecting them', async () => {
+    const fetchMock = mockApi(order('SEATS_HELD', { seats: ['1A'] }), () =>
+      new Response(JSON.stringify(order('CREATED')), { status: 200 }),
+    )
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Seat 1A/ }))
+    expect(screen.getByText(/saving releases 1A/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Release all seats' }))
+
+    await waitFor(() => {
+      const put = fetchMock.mock.calls.find(([url, init]) => url === '/api/orders/abc/seats' && init?.method === 'PUT')
+      expect(put && JSON.parse(String(put[1]?.body))).toEqual({ seats: [] })
+    })
+  })
+
   it('shows payment progress while paying', async () => {
     mockApi(order('PAYMENT_PENDING', { seats: ['1A'], payment: { attempts: 2, maxAttempts: 3, lastError: 'attempt 1: payment declined' } }))
     renderPage()

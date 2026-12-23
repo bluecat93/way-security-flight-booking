@@ -273,7 +273,7 @@ type SendConfirmationInput struct {
 ```go
 const (
     ErrSeatUnavailable    = "SeatUnavailable"    // details: []string conflicting seat IDs
-    ErrInvalidSeat        = "InvalidSeat"        // seat ID not on this flight / empty selection
+    ErrInvalidSeat        = "InvalidSeat"        // seat ID not on this flight / duplicate seat
     ErrInvalidState       = "InvalidState"       // e.g. set-seats while paying, or after expiry
     ErrBusy               = "Busy"               // another seat change is still in progress
     ErrInvalidPaymentCode = "InvalidPaymentCode" // not exactly 5 digits
@@ -290,7 +290,7 @@ const (
 | `GET /api/flights/{flightId}/seats` | — | `200 FlightSeatsView` | 404 `FLIGHT_NOT_FOUND` |
 | `POST /api/orders` | `{"flightId":"FB101"}` | `201 OrderView` | 400 `VALIDATION_ERROR`, 404 `FLIGHT_NOT_FOUND` |
 | `GET /api/orders/{orderId}` | — | `200 OrderView` | 404 `ORDER_NOT_FOUND` |
-| `PUT /api/orders/{orderId}/seats` | `{"seats":["1A","1B"]}` | `200 OrderView` | 400 `INVALID_SEAT`, 404, 409 `SEAT_UNAVAILABLE` / `INVALID_STATE` / `BUSY` |
+| `PUT /api/orders/{orderId}/seats` | `{"seats":["1A","1B"]}` (`[]` releases all seats) | `200 OrderView` | 400 `INVALID_SEAT`, 404, 409 `SEAT_UNAVAILABLE` / `INVALID_STATE` / `BUSY` |
 | `POST /api/orders/{orderId}/payment` | `{"code":"12345"}` | `202 OrderView` (status `PAYMENT_PENDING`) | 400 `INVALID_PAYMENT_CODE`, 404, 409 `INVALID_STATE` / `BUSY` |
 
 **Server time:** responses are sent as-is (no wrapper object). Every response carries the HTTP header **`X-Server-Time`** (RFC 3339). The frontend uses it to correct clock skew for the countdown.
@@ -348,7 +348,7 @@ const (
 - **Started by the REST server on startup**, once per flight in the catalog, with `WorkflowIDConflictPolicy: USE_EXISTING` → safe to run on every startup.
 - **State:** `map[seatID]seat{status, orderID}`; initialised from the catalog (all available).
 - **Update `hold-seats` (HoldSeatsRequest → error):**
-  - *Validator* (runs before anything is recorded): non-empty list, every seat ID exists on this flight, no duplicates → else `InvalidSeat`.
+  - *Validator* (runs before anything is recorded): every seat ID exists on this flight, no duplicates → else `InvalidSeat`. An empty list is allowed: it releases all the order's held seats (the order then goes back to `CREATED`).
   - *Handler* (must **not** block/await — that keeps it atomic):
     1. Find conflicts: requested seats that are `held`/`booked` by **another** order. If any → return `SeatUnavailable` with the list. **Change nothing.**
     2. Release this order's held seats that are **not** in the new list.
@@ -434,7 +434,7 @@ func (a *Activities) SendConfirmation(ctx, SendConfirmationInput) error
 - **FlightsPage (`/`)**: list of flights (route, time, aircraft) → "Book" → `POST /api/orders` → navigate to `/orders/:orderId`.
 - **OrderPage (`/orders/:orderId`)** — refresh-safe (all state comes from the server):
   - Polls `GET /api/orders/:id` every 1 s until a terminal status; polls seats every 2 s.
-  - **SeatMap:** grid rows 1..N, letters with aisle gap. Seat colours: available / **my selection (draft)** / held by me / held by others / booked. Clicking edits a *local draft*; button **"Hold these seats"** / **"Update seats"** → `PUT seats`. Disabled while paying/terminal.
+  - **SeatMap:** grid rows 1..N, letters with aisle gap. Seat colours: available / **my selection (draft)** / held by me / held by others / booked. Clicking edits a *local draft*; button **"Hold these seats"** / **"Update seats"** / **"Release all seats"** (everything unselected) → `PUT seats`. Disabled while paying/terminal.
   - **CountdownTimer:** `mm:ss` from `holdExpiresAt` corrected by `X-Server-Time`; ticks every 250 ms; turns red under 1 min; shows "Stopped" during payment.
   - **OrderSummary:** flight, seats, status badge.
   - **PaymentForm:** 5-digit input (digits only, client-side check), "Pay" → `POST payment`. Shows "Processing… attempt N of 3" and last error.
@@ -505,7 +505,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 - second order holding an already-held seat → `SeatUnavailable` with exact conflicting seats, **no partial change**
 - same order re-holding a different set → old seats released, new held
 - re-holding a subset / superset of own seats works
-- invalid seat ID / empty list / duplicates → rejected by validator (`InvalidSeat`)
+- invalid seat ID / duplicates → rejected by validator (`InvalidSeat`); an empty list releases the order's seats
 - release → seats available again; release for unknown order is a no-op
 - book → held seats become booked; booked seats can't be held by anyone
 - release after book does not un-book
@@ -533,7 +533,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 - set-seats ok → `SEATS_HELD`, deadline reset; seat change at minute 10 pushes expiry to minute 25 (R3)
 - no action for HoldDuration → `EXPIRED`, `release-seats` signalled (R2)
 - set-seats with `SeatUnavailable` from activity → update fails with same type; state unchanged
-- set-seats / payment in wrong state → `InvalidState`; empty seats → `InvalidSeat`; bad code (`1234`, `abcde`, `123456`) → `InvalidPaymentCode`, attempts stay 0 (D9)
+- set-seats / payment in wrong state → `InvalidState`; empty seats → all released, back to `CREATED`; bad code (`1234`, `abcde`, `123456`) → `InvalidPaymentCode`, attempts stay 0 (D9)
 - payment success on attempt 1 → `CONFIRMED`, `book-seats` signalled, confirmation activity called, code format `FB-XXXXXX`
 - fail, fail, succeed → `CONFIRMED`, attempts=3
 - fail ×3 → `FAILED`, `release-seats` signalled, reason mentions 3 attempts (R5, R8)
@@ -602,7 +602,7 @@ Every WP ends with a short **hand-off note** (in the PR/commit message or reply)
 3. **How to run** (4 terminals) + URLs (app 5173, Temporal UI 8233).
 4. **How to test** (unit, frontend, integration) + config files and magic codes.
 5. **Design decisions** (table D1–D15, short).
-6. **Spec interpretations** (the open questions and what we chose: retries, timeout counts, timer pause, timer start, terminal states).
+6. **Spec interpretations** (the open questions and what we chose: retries, timeout counts, timer during payment, timer start, terminal states).
 7. **Temporal concepts used** — where each appears (workflow, activity, signal, update, query, timer/AwaitWithTimeout, retry policy, entity workflow, SignalExternalWorkflow).
 8. **Known limitations.**
 9. **Future work / larger-scope spec** (see Section 8).

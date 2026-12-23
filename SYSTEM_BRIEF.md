@@ -160,7 +160,7 @@ Base `http://localhost:8080/api`. Errors are always `{"error":{"code","message",
 | `GET /flights/{id}/seats` | Query `get-seats` on `flight-{id}` | 200 | 404 `FLIGHT_NOT_FOUND` |
 | `POST /orders` `{"flightId"}` | Start `OrderWorkflow` `order-<uuid>` | 201 + `OrderView` | 400, 404 |
 | `GET /orders/{id}` | Query `get-order` | 200 | 404 `ORDER_NOT_FOUND` |
-| `PUT /orders/{id}/seats` `{"seats":[...]}` | Update `set-seats` | 200 | 409 `SEAT_UNAVAILABLE` (+ `details.seats`), 400 `INVALID_SEAT`, 409 `INVALID_STATE`, 409 `BUSY` |
+| `PUT /orders/{id}/seats` `{"seats":[...]}` (`[]` releases all seats; order back to `CREATED`) | Update `set-seats` | 200 | 409 `SEAT_UNAVAILABLE` (+ `details.seats`), 400 `INVALID_SEAT`, 409 `INVALID_STATE`, 409 `BUSY` |
 | `POST /orders/{id}/payment` `{"code"}` | Update `submit-payment` | **202** | 400 `INVALID_PAYMENT_CODE`, 409 `INVALID_STATE` |
 | `POST /debug/reset` | Signal `reset-seats` to every flight | 200 | 500 if Temporal is unreachable. **Debug tool**, see Section 6. |
 
@@ -197,6 +197,12 @@ Test names are exact Go/Vitest test names. Paths are relative to the repo root.
 
 ## 6. Extras beyond the spec (not required; check they don't break anything)
 
+- **Release all seats**: unselecting every seat and pressing "Release all seats" sends an empty
+  list; the flight frees all the order's held seats, the order goes back to `CREATED` with no
+  seats (paying blocked until seats are picked again) and the timer restarts like any seat change
+  (`TestOrder_ClearingAllSeats_ReleasesThemAndBlocksPayment`,
+  `TestFlight_EmptyHoldReleasesAllTheOrdersSeats`, `TestSetSeats_EmptyListIsPassedOn`, integration
+  `TestClearingAllSeats`, frontend `OrderPage.test.tsx`).
 - **Resume booking**: the browser remembers its open order (`localStorage`), and the flights page
   shows "Continue booking" instead of starting a duplicate order (`frontend/src/activeOrder.ts`,
   `FlightsPage.test.tsx`).
@@ -251,12 +257,12 @@ cd frontend; npm install; npm run dev                         # http://localhost
 
 | Check | Command | Expected |
 |---|---|---|
-| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (82 tests) |
+| Backend unit tests | `cd backend; go test -count=1 ./...` | all `ok` (85 tests) |
 | Static checks | `cd backend; gofmt -l . ; go vet ./...` | no output |
-| Integration (needs the stack with `-config config.test.json`) | `cd backend; go test -tags integration -count=1 ./integration` | 9/9 pass, ~45 s |
+| Integration (needs the stack with `-config config.test.json`) | `cd backend; go test -tags integration -count=1 ./integration` | 10/10 pass, ~45 s |
 | API smoke test (needs worker and server with `-config config.test.json`) | `pwsh scripts/smoke-test.ps1` | 24 PASS, 0 failures |
 | Durability (needs the server with `-config config.test.json` and **no** other worker running; the script starts its own with the same file) | `pwsh scripts/durability-test.ps1` | 7 PASS (incl. "reading the order fails (5xx) while no worker runs") |
-| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 40 tests pass; lint and build clean |
+| Frontend | `cd frontend; npm test; npm run lint; npm run build` | 41 tests pass; lint and build clean |
 | Temporal UI | http://localhost:8233 | `flight-*` running; one `order-*` per order with its event history |
 
 **Caution:** the debug reset and the integration tests share the same Temporal data. Don't press

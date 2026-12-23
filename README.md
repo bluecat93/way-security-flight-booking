@@ -149,10 +149,10 @@ to every order that was holding seats, and those orders end as `CANCELLED` with 
 
 | What | Command | Needs the stack running? |
 |---|---|---|
-| Go unit tests (82) | `cd backend; go test ./...` | No |
-| Frontend tests (40) | `cd frontend; npm test` | No |
+| Go unit tests (85) | `cd backend; go test ./...` | No |
+| Frontend tests (41) | `cd frontend; npm test` | No |
 | Frontend build + lint | `npm run build; npm run lint` | No |
-| API end-to-end tests (9) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `-config config.test.json` |
+| API end-to-end tests (10) | `cd backend; go test -tags integration -count=1 -v ./integration/...` | Yes, worker + server with `-config config.test.json` |
 | API smoke script (24 checks) | `pwsh scripts/smoke-test.ps1` | Yes, worker + server with `-config config.test.json` |
 | Durability (kill the worker mid-order) | `pwsh scripts/durability-test.ps1` | Yes, server with `-config config.test.json`, but **stop your own worker first**: the script runs its own (with the same file) |
 
@@ -189,7 +189,8 @@ The spec leaves some points open. What I chose:
 - **When does the 15-minute timer start?** When the order is created, and again on every seat change.
 - **"Refreshable on seat change"**: a successful seat change restarts the full 15 minutes. A failed
   change (seat taken) does not touch the timer or the seats already held.
-- **What happens to the timer during payment?** It pauses. Seats can't be changed while paying.
+- **What happens to the timer during payment?** It stops (payment ends the order either way). Seats
+  can't be changed while paying.
 - **"Retries"**: 3 attempts in total with the same code, 1 second apart.
 - **Does a timeout count as a failure?** Yes, each attempt has a 10-second limit.
 - **What happens after the last failure?** As the spec says: the order fails (`FAILED`) with an
@@ -199,6 +200,9 @@ The spec leaves some points open. What I chose:
 - **Invalid code format**: rejected right away (HTTP 400) and doesn't use an attempt.
 - **Seat requests are all-or-nothing**: if any requested seat is taken, nothing changes, and the
   error says which seats were taken.
+- **Removing all seats**: allowed. Unselect everything and press "Release all seats": the seats go
+  back on sale, the order returns to `CREATED` (no seats, so it can't be paid yet) and the timer
+  restarts like any seat change.
 
 ## Temporal concepts used
 
